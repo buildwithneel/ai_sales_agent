@@ -34,7 +34,7 @@ export const SendFollowUpModal: React.FC<SendFollowUpModalProps> = ({
   const [sentSuccess, setSentSuccess] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [deliveryResult, setDeliveryResult] = useState<{ id: string; msg: string; mode: string } | null>(null);
-  const [smtpStatus, setSmtpStatus] = useState<{ configured: boolean; message: string } | null>(null);
+  const [smtpStatus, setSmtpStatus] = useState<{ configured: boolean; status?: string; message: string } | null>(null);
 
   // Initialize draft when modal opens
   useEffect(() => {
@@ -183,12 +183,21 @@ support@vidur.in | https://vidur.in`;
               <h3 className="text-base font-bold text-foreground dark:text-white flex items-center gap-2">
                 <span>Review & Dispatch Follow-Up Email</span>
                 {smtpStatus && (
-                  <span className={`text-[10px] font-mono px-2 py-0.5 rounded-full border font-semibold ${
-                    smtpStatus.configured 
-                      ? 'bg-emerald-500/15 border-emerald-500/30 text-emerald-600 dark:text-emerald-400' 
-                      : 'bg-blue-500/15 border-blue-500/30 text-blue-600 dark:text-blue-400'
-                  }`}>
-                    {smtpStatus.configured ? 'Live SMTP' : 'Audit Queue'}
+                  <span
+                    title={smtpStatus.message}
+                    className={`text-[10px] font-mono px-2 py-0.5 rounded-full border font-semibold ${
+                      smtpStatus.status === 'error'
+                        ? 'bg-rose-500/15 border-rose-500/30 text-rose-600 dark:text-rose-400'
+                        : smtpStatus.configured
+                          ? 'bg-emerald-500/15 border-emerald-500/30 text-emerald-600 dark:text-emerald-400'
+                          : 'bg-blue-500/15 border-blue-500/30 text-blue-600 dark:text-blue-400'
+                    }`}
+                  >
+                    {smtpStatus.status === 'error'
+                      ? 'SMTP Error'
+                      : smtpStatus.configured
+                        ? 'Live SMTP'
+                        : 'Audit Queue'}
                   </span>
                 )}
               </h3>
@@ -228,10 +237,10 @@ support@vidur.in | https://vidur.in`;
         ) : (
           <form onSubmit={handleSend} className="p-6 space-y-4">
             {/* Error Banner */}
-            {errorMessage && (
+            {(errorMessage || smtpStatus?.status === 'error') && (
               <div className="p-3 rounded-lg bg-rose-500/10 border border-rose-500/30 text-rose-600 dark:text-rose-400 text-xs flex items-start gap-2 animate-shake">
                 <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
-                <span>{errorMessage}</span>
+                <span>{errorMessage || smtpStatus?.message}</span>
               </div>
             )}
 

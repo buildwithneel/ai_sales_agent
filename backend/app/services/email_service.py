@@ -35,6 +35,9 @@ class EmailDispatchResult(BaseModel):
 
 
 class EmailService:
+    _env_mtimes: Dict[str, Optional[float]] = {}
+    _env_cache: Dict[str, str] = {}
+
     @staticmethod
     def is_valid_email(email: str) -> bool:
         """Validate recipient email format with RFC-compliant checks."""
@@ -45,29 +48,57 @@ class EmailService:
             return False
         return bool(EMAIL_REGEX.match(clean))
 
-    @staticmethod
-    def get_smtp_config() -> Dict[str, Any]:
-        """Fetch and normalize SMTP configuration from environment (with dynamic hot-reload from .env)."""
+    @classmethod
+    def _refresh_env_cache(cls) -> None:
+        """Load .env files once and hot-reload into os.environ only when a file changes on disk."""
         try:
-            from dotenv import load_dotenv
+            from dotenv import dotenv_values
             cur_dir = os.path.dirname(os.path.abspath(__file__))
             backend_env = os.path.abspath(os.path.join(cur_dir, "..", "..", ".env"))
             root_env = os.path.abspath(os.path.join(cur_dir, "..", "..", "..", ".env"))
-            if os.path.exists(backend_env):
-                load_dotenv(backend_env, override=True)
-            if os.path.exists(root_env):
-                load_dotenv(root_env, override=False)
+
+            # Lower priority first (root), higher priority second (backend)
+            for env_path in (root_env, backend_env):
+                exists = os.path.exists(env_path)
+                mtime = os.path.getmtime(env_path) if exists else None
+                prev_seen = env_path in cls._env_mtimes
+                prev_mtime = cls._env_mtimes.get(env_path)
+
+                if not prev_seen or mtime != prev_mtime:
+                    cls._env_mtimes[env_path] = mtime
+                    if exists:
+                        parsed = {
+                            k: v for k, v in dotenv_values(env_path).items()
+                            if v is not None
+                        }
+                        cls._env_cache.update(parsed)
+                        # Only overwrite os.environ when the .env file was actually edited on disk
+                        if prev_seen:
+                            for k, v in parsed.items():
+                                os.environ[k] = v
         except Exception:
             pass
 
-        host = os.environ.get("SMTP_HOST", "").strip() or None
-        port_raw = os.environ.get("SMTP_PORT", "").strip()
-        user = os.environ.get("SMTP_USER", "").strip() or None
-        password = os.environ.get("SMTP_PASS", "").strip() or None
-        from_email = os.environ.get("SMTP_FROM", "").strip() or os.environ.get("SMTP_FROM_EMAIL", "").strip()
-        from_name = os.environ.get("SMTP_FROM_NAME", "Vidur AI Sales").strip()
-        reply_to = os.environ.get("SMTP_REPLY_TO", "").strip() or None
-        secure_raw = os.environ.get("SMTP_SECURE", "").strip().lower()
+    @classmethod
+    def _get_env(cls, key: str, default: str = "") -> str:
+        """Return os.environ[key] if explicitly set (respecting runtime/test overrides), else cached .env."""
+        if key in os.environ:
+            return os.environ[key]
+        return cls._env_cache.get(key, default)
+
+    @classmethod
+    def get_smtp_config(cls) -> Dict[str, Any]:
+        """Fetch and normalize SMTP configuration from environment (with mtime-aware .env hot-reload)."""
+        cls._refresh_env_cache()
+
+        host = cls._get_env("SMTP_HOST").strip() or None
+        port_raw = cls._get_env("SMTP_PORT").strip()
+        user = cls._get_env("SMTP_USER").strip() or None
+        password = cls._get_env("SMTP_PASS").strip() or None
+        from_email = cls._get_env("SMTP_FROM").strip() or cls._get_env("SMTP_FROM_EMAIL").strip()
+        from_name = cls._get_env("SMTP_FROM_NAME", "Vidur AI Sales").strip()
+        reply_to = cls._get_env("SMTP_REPLY_TO").strip() or None
+        secure_raw = cls._get_env("SMTP_SECURE").strip().lower()
 
         # Port parsing with fallback
         try:
@@ -98,9 +129,93 @@ class EmailService:
             "reply_to": reply_to or from_email,
             "is_ssl": is_ssl,
             "use_tls": use_tls,
-            "timeout": float(os.environ.get("SMTP_TIMEOUT", "12.0")),
-            "require_live": os.environ.get("REQUIRE_LIVE_EMAIL", "").strip().lower() in ("true", "1", "yes"),
+            "timeout": float(cls._get_env("SMTP_TIMEOUT", "12.0") or "12.0"),
+            "require_live": cls._get_env("REQUIRE_LIVE_EMAIL").strip().lower() in ("true", "1", "yes"),
         }
+
+    @staticmethod
+    def _smtp_login(server: smtplib.SMTP, user: str, password: str) -> None:
+        """
+        Authenticate with the SMTP server while preserving 535 credential errors.
+        Python's smtplib.login() retries subsequent AUTH methods after a 535 failure,
+        causing servers like Gmail to drop the TCP socket and mask 535 as SMTPServerDisconnected.
+        """
+        server.ehlo_or_helo_if_needed()
+        advertised = (
+            server.esmtp_features.get("auth", "").split()
+            if hasattr(server, "esmtp_features")
+            else []
+        )
+        preferred = [m for m in ("CRAM-MD5", "PLAIN", "LOGIN") if m in advertised]
+        if not preferred:
+            server.login(user, password)
+            return
+
+        server.user, server.password = user, password
+        last_auth_error: Optional[smtplib.SMTPAuthenticationError] = None
+        for method in preferred:
+            auth_fn = getattr(server, f"auth_{method.lower().replace('-', '_')}", None)
+            if auth_fn is None:
+                continue
+            try:
+                code, _ = server.auth(method, auth_fn, initial_response_ok=True)
+                if code in (235, 503):
+                    return
+            except smtplib.SMTPAuthenticationError as exc:
+                last_auth_error = exc
+                if exc.smtp_code == 535:
+                    raise exc
+            except smtplib.SMTPServerDisconnected:
+                if last_auth_error is not None:
+                    raise last_auth_error
+                raise
+
+        if last_auth_error is not None:
+            raise last_auth_error
+
+    @classmethod
+    def _open_smtp_connection(cls, config: Dict[str, Any]) -> smtplib.SMTP:
+        """Open an authenticated SMTP/SMTPS connection using the normalized config."""
+        host = config["host"]
+        port = config["port"]
+        user = config["user"]
+        password = config["pass"]
+        is_ssl = config["is_ssl"]
+        use_tls = config["use_tls"]
+        timeout = config["timeout"]
+
+        if is_ssl:
+            context = ssl.create_default_context()
+            server = smtplib.SMTP_SSL(host, port, timeout=timeout, context=context)
+        else:
+            server = smtplib.SMTP(host, port, timeout=timeout)
+
+        try:
+            server.ehlo()
+            if not is_ssl and use_tls and server.has_extn("starttls"):
+                context = ssl.create_default_context()
+                server.starttls(context=context)
+                server.ehlo()
+            if user and password:
+                cls._smtp_login(server, user, password)
+            return server
+        except Exception:
+            try:
+                server.close()
+            except Exception:
+                pass
+            raise
+
+    @staticmethod
+    def _format_auth_error(host: Optional[str], user: Optional[str], err: smtplib.SMTPAuthenticationError) -> str:
+        """Build a clear, actionable authentication error message."""
+        base = f"SMTP Authentication failed for user '{user}': {err}"
+        if host and "gmail" in host.lower() and getattr(err, "smtp_code", None) == 535:
+            return (
+                f"{base}. Gmail rejected SMTP_USER/SMTP_PASS — generate a valid Google App Password "
+                "for this account and update SMTP_PASS in backend/.env."
+            )
+        return base
 
     @classmethod
     def generate_html_body(
@@ -232,7 +347,11 @@ class EmailService:
         """
         now = time.time()
         delivery_id = f"email_{uuid.uuid4().hex[:12]}"
-        clean_recipient = (recipient_email or os.getenv("DEFAULT_DESTINATION_EMAIL", "meghrana2007@gmail.com")).strip()
+        clean_recipient = (
+            recipient_email
+            or cls._get_env("DEFAULT_DESTINATION_EMAIL").strip()
+            or "meghrana2007@gmail.com"
+        ).strip()
 
         # 1. Validation
         if not cls.is_valid_email(clean_recipient):
@@ -255,7 +374,6 @@ class EmailService:
         from_name = config["from_name"]
         is_ssl = config["is_ssl"]
         use_tls = config["use_tls"]
-        timeout = config["timeout"]
         require_live = config["require_live"]
 
         mode = "simulated_logged"
@@ -287,27 +405,13 @@ class EmailService:
         if host:
             try:
                 print(f"[EMAIL] Connecting to SMTP {host}:{port} (SSL={is_ssl}, TLS={use_tls})...")
-                if is_ssl:
-                    context = ssl.create_default_context()
-                    with smtplib.SMTP_SSL(host, port, timeout=timeout, context=context) as server:
-                        if user and password:
-                            server.login(user, password)
-                        server.send_message(msg, from_addr=from_email, to_addrs=[clean_recipient])
-                else:
-                    with smtplib.SMTP(host, port, timeout=timeout) as server:
-                        server.ehlo()
-                        if use_tls and server.has_extn("starttls"):
-                            context = ssl.create_default_context()
-                            server.starttls(context=context)
-                            server.ehlo()
-                        if user and password:
-                            server.login(user, password)
-                        server.send_message(msg, from_addr=from_email, to_addrs=[clean_recipient])
+                with cls._open_smtp_connection(config) as server:
+                    server.send_message(msg, from_addr=from_email, to_addrs=[clean_recipient])
 
                 mode = "smtp_dispatched"
                 print(f"[EMAIL] Live email successfully sent to {clean_recipient} via {host}:{port}")
             except smtplib.SMTPAuthenticationError as e:
-                error_msg = f"SMTP Authentication failed for user '{user}': {e}"
+                error_msg = cls._format_auth_error(host, user, e)
                 print(f"[ERROR] {error_msg}")
             except smtplib.SMTPConnectError as e:
                 error_msg = f"Failed to connect to SMTP host '{host}:{port}': {e}"
@@ -391,8 +495,6 @@ class EmailService:
         user = config["user"]
         password = config["pass"]
         is_ssl = config["is_ssl"]
-        use_tls = config["use_tls"]
-        timeout = config["timeout"]
 
         if not host:
             return {
@@ -406,22 +508,8 @@ class EmailService:
 
         try:
             start_t = time.time()
-            if is_ssl:
-                context = ssl.create_default_context()
-                with smtplib.SMTP_SSL(host, port, timeout=timeout, context=context) as server:
-                    server.noop()
-                    if user and password:
-                        server.login(user, password)
-            else:
-                with smtplib.SMTP(host, port, timeout=timeout) as server:
-                    server.ehlo()
-                    if use_tls and server.has_extn("starttls"):
-                        context = ssl.create_default_context()
-                        server.starttls(context=context)
-                        server.ehlo()
-                    if user and password:
-                        server.login(user, password)
-                    server.noop()
+            with cls._open_smtp_connection(config) as server:
+                server.noop()
 
             elapsed = round((time.time() - start_t) * 1000, 1)
             return {
@@ -435,6 +523,19 @@ class EmailService:
                 "from_email": config["from_email"],
                 "latency_ms": elapsed,
             }
+        except smtplib.SMTPAuthenticationError as e:
+            auth_err = cls._format_auth_error(host, user, e)
+            return {
+                "configured": True,
+                "status": "error",
+                "message": auth_err,
+                "host": host,
+                "port": port,
+                "is_ssl": is_ssl,
+                "authenticated": False,
+                "error": auth_err,
+                "from_email": config["from_email"],
+            }
         except Exception as e:
             return {
                 "configured": True,
@@ -443,6 +544,7 @@ class EmailService:
                 "host": host,
                 "port": port,
                 "is_ssl": is_ssl,
+                "authenticated": False,
                 "error": str(e),
                 "from_email": config["from_email"],
             }

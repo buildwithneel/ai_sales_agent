@@ -4,8 +4,10 @@ error handling, and database activity audit logging.
 """
 
 import os
+import smtplib
 import sys
 import unittest
+from unittest.mock import MagicMock, patch
 from uuid import UUID
 
 # Ensure backend is on sys.path
@@ -154,6 +156,50 @@ class TestEmailService(unittest.TestCase):
             os.environ.pop("SMTP_PORT", None)
             os.environ.pop("SMTP_TIMEOUT", None)
             os.environ.pop("REQUIRE_LIVE_EMAIL", None)
+
+    def test_smtp_535_auth_error_not_masked_by_disconnect(self):
+        """Ensure 535 bad-credential errors are surfaced directly instead of Connection unexpectedly closed."""
+        fake_server = MagicMock()
+        fake_server.__enter__.return_value = fake_server
+        fake_server.__exit__.return_value = False
+        fake_server.esmtp_features = {"auth": "LOGIN PLAIN"}
+        fake_server.has_extn.return_value = True
+        fake_server.auth_plain = MagicMock()
+        fake_server.auth_login = MagicMock()
+
+        def _auth_side_effect(method, *args, **kwargs):
+            if method == "PLAIN":
+                raise smtplib.SMTPAuthenticationError(535, b"5.7.8 Username and Password not accepted")
+            raise smtplib.SMTPServerDisconnected("Connection unexpectedly closed")
+
+        fake_server.auth.side_effect = _auth_side_effect
+
+        os.environ["SMTP_HOST"] = "smtp.gmail.com"
+        os.environ["SMTP_PORT"] = "587"
+        os.environ["SMTP_USER"] = "user@gmail.com"
+        os.environ["SMTP_PASS"] = "revoked-pass"
+        os.environ["REQUIRE_LIVE_EMAIL"] = "true"
+        try:
+            with patch("app.services.email_service.smtplib.SMTP", return_value=fake_server):
+                diag = email_service.test_smtp_connection()
+                self.assertEqual(diag["status"], "error")
+                self.assertFalse(diag["authenticated"])
+                self.assertIn("535", diag["error"])
+                self.assertIn("Google App Password", diag["error"])
+
+                res = email_service.send_pitch_email(
+                    recipient_email="contact@example.com",
+                    company_name="Acme",
+                    subject="Auth Test",
+                    body="Testing 535 error surfacing",
+                )
+                self.assertFalse(res.success)
+                self.assertEqual(res.mode, "failed")
+                self.assertIn("535", res.error)
+                self.assertNotIn("Connection unexpectedly closed", res.error)
+        finally:
+            for key in ("SMTP_HOST", "SMTP_PORT", "SMTP_USER", "SMTP_PASS", "REQUIRE_LIVE_EMAIL"):
+                os.environ.pop(key, None)
 
 
 if __name__ == "__main__":

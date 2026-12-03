@@ -54,7 +54,7 @@ export const SendPitchEmailModal: React.FC<SendPitchEmailModalProps> = ({
   const [sentSuccess, setSentSuccess] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [deliveryResult, setDeliveryResult] = useState<{ id: string; msg: string; mode?: string } | null>(null);
-  const [smtpStatus, setSmtpStatus] = useState<{ configured: boolean; message: string } | null>(null);
+  const [smtpStatus, setSmtpStatus] = useState<{ configured: boolean; status?: string; message: string } | null>(null);
 
   // Initialize draft when modal opens or pitch changes
   useEffect(() => {
@@ -185,15 +185,24 @@ support@vidur.in | https://vidur.in`;
               <h3 className="text-base font-bold text-white flex items-center gap-2">
                 <span>Send Pitch via Email</span>
                 <span className="text-[10px] font-mono px-2 py-0.5 rounded-full bg-primary/20 text-primary border border-primary/30 font-semibold uppercase">
-                  Ollama Assisted
+                  Groq AI Assisted
                 </span>
                 {smtpStatus && (
-                  <span className={`text-[10px] font-mono px-2 py-0.5 rounded-full border font-semibold ${
-                    smtpStatus.configured 
-                      ? 'bg-emerald-500/15 border-emerald-500/30 text-emerald-400' 
-                      : 'bg-blue-500/15 border-blue-500/30 text-blue-400'
-                  }`}>
-                    {smtpStatus.configured ? 'Live SMTP' : 'Audit Queue'}
+                  <span
+                    title={smtpStatus.message}
+                    className={`text-[10px] font-mono px-2 py-0.5 rounded-full border font-semibold ${
+                      smtpStatus.status === 'error'
+                        ? 'bg-rose-500/15 border-rose-500/30 text-rose-400'
+                        : smtpStatus.configured
+                          ? 'bg-emerald-500/15 border-emerald-500/30 text-emerald-400'
+                          : 'bg-blue-500/15 border-blue-500/30 text-blue-400'
+                    }`}
+                  >
+                    {smtpStatus.status === 'error'
+                      ? 'SMTP Error'
+                      : smtpStatus.configured
+                        ? 'Live SMTP'
+                        : 'Audit Queue'}
                   </span>
                 )}
               </h3>
@@ -246,10 +255,10 @@ support@vidur.in | https://vidur.in`;
         ) : (
           <form onSubmit={handleSend} className="p-6 space-y-4">
             {/* Error Message Banner */}
-            {errorMessage && (
+            {(errorMessage || smtpStatus?.status === 'error') && (
               <div className="p-3 rounded-lg bg-rose-500/10 border border-rose-500/30 text-rose-300 text-xs flex items-start gap-2">
                 <AlertCircle className="w-4 h-4 text-rose-400 shrink-0 mt-0.5" />
-                <span>{errorMessage}</span>
+                <span>{errorMessage || smtpStatus?.message}</span>
               </div>
             )}
             {/* Recipient & Contact Details */}
@@ -316,7 +325,7 @@ support@vidur.in | https://vidur.in`;
                   <Sparkles className="w-3 h-3 text-primary" />
                   Personalized Pitch Outreach Body
                 </label>
-                <span className="text-[10px] text-slate-400">Includes Ollama Spoken Pitch</span>
+                <span className="text-[10px] text-slate-400">Includes AI Spoken Pitch</span>
               </div>
               <textarea
                 rows={8}
