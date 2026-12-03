@@ -225,7 +225,7 @@ export const CallConfirmationModal: React.FC<CallConfirmationModalProps> = ({
                 Dials <span className="font-mono text-foreground-secondary font-medium">{targetPhone || phone || '+918320441189'}</span> via Twilio carrier trunk with live Answering Machine Detection (AMD).
               </p>
               <div className="pt-2 text-[10px] font-mono text-primary flex items-center gap-1">
-                <span>⚡ Voice & AI: Internal Sarvam Bulbul + Ollama</span>
+                <span>⚡ Voice & AI: Groq Cloud + Sarvam Bulbul TTS</span>
               </div>
             </button>
 
@@ -249,7 +249,7 @@ export const CallConfirmationModal: React.FC<CallConfirmationModalProps> = ({
                 Direct interactive voice conversation using your computer microphone and speaker.
               </p>
               <div className="pt-2 text-[10px] font-mono text-primary flex items-center gap-1">
-                <span>⚡ Voice & AI: Internal Sarvam Bulbul + Ollama</span>
+                <span>⚡ Voice & AI: Groq Cloud + Sarvam Bulbul TTS</span>
               </div>
             </button>
           </div>
@@ -346,7 +346,7 @@ export const CallConfirmationModal: React.FC<CallConfirmationModalProps> = ({
           </div>
           <p className="text-foreground text-xs leading-relaxed italic font-serif">
             {isGeneratingPitch ? (
-              <span className="text-foreground-secondary animate-pulse">Generating personalized opening pitch in {selectedLanguage} using Ollama...</span>
+              <span className="text-foreground-secondary animate-pulse">Generating personalized opening pitch in {selectedLanguage} using Groq AI...</span>
             ) : (
               `"${currentPitch || 'Loading dynamic pitch...'}"`
             )}

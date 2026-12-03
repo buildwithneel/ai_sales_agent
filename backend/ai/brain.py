@@ -4,7 +4,7 @@ AI Brain - LLM-powered sales conversation engine.
 Manages the conversational logic, qualification, and response generation.
 
 Supports:
-- Streaming LLM output (Param-1-7B / Ollama / Sarvam)
+- Streaming LLM output (Groq / Ollama / Sarvam / Param-1-7B)
 - Seamless multilingual switching (en / hi / mr / gu / mixed)
 - Automatic language-transition acknowledgment
 """
@@ -123,11 +123,19 @@ class AIBrain:
 
         self.memory = ConversationMemory()
         self._client = None
+        self._groq_provider = None
         self._param_engine = None
         self._model_warmed = False
 
         # Track previous language to detect switches; seed with session language
         self._prev_language: str = default_language
+
+    def _get_groq_provider(self):
+        """Lazy-load GroqProvider."""
+        if self._groq_provider is None:
+            from ai.core.providers.groq import GroqProvider
+            self._groq_provider = GroqProvider()
+        return self._groq_provider
 
     def _get_client(self):
         """Lazy-load Ollama client."""
@@ -176,8 +184,22 @@ class AIBrain:
         """Pre-load the model or verify cloud connection to avoid cold-start latency."""
         if self._model_warmed:
             return
-        provider = getattr(config, "LLM_PROVIDER", "ollama")
-        if provider == "sarvam" and getattr(config, "HAS_SARVAM_KEY", False):
+        provider = (os.getenv("LLM_PROVIDER") or getattr(config, "LLM_PROVIDER", "groq")).strip().lower()
+        if provider == "groq":
+            if getattr(config, "HAS_GROQ_KEY", False) or os.getenv("GROQ_API_KEY", "").strip():
+                try:
+                    model_name = os.getenv("GROQ_MODEL") or getattr(config, "GROQ_MODEL", "openai/gpt-oss-120b")
+                    print(f"[AI] Warming up Groq Cloud ({model_name})...")
+                    t0 = time.time()
+                    self._get_groq_provider().generate(prompt="ping", max_tokens=1)
+                    self._model_warmed = True
+                    print(f"[AI] Groq Cloud warmed up in {time.time() - t0:.1f}s")
+                except Exception as e:
+                    print(f"[AI] Groq warm-up notice ({e}). Client ready for interactive calls.")
+                    self._model_warmed = True
+            else:
+                print("[AI] GROQ_API_KEY not set — AIBrain will use personalized fallback responses until key is configured.")
+        elif provider == "sarvam" and getattr(config, "HAS_SARVAM_KEY", False):
             try:
                 model_name = getattr(config, "SARVAM_LLM_MODEL", "sarvam-105b")
                 print(f"[AI] Warming up Sarvam AI Cloud ({model_name})...")
@@ -274,24 +296,52 @@ class AIBrain:
         contact_ref = f"{contact} at {company}" if contact else f"the operations lead at {company}"
 
         prompt = (
-            f"You are {self.agent_name}, a friendly, professional AI sales representative from {caller} calling {contact_ref}.\n"
+            f"You are {self.agent_name}, a friendly, practical B2B sales representative from {caller} on a live phone call with {contact_ref}.\n"
             f"Target Prospect Context:\n"
             f"- Company: {company}\n"
             f"- Industry / Context: {info}\n"
             f"- Specific Requirement / Pain Point: {req}\n"
             f"- Buying Signal / Event Trigger: {signals}\n"
             f"- Our Solution: {services}\n\n"
-            f"Task: Generate a natural, engaging 1-2 sentence spoken opening pitch greeting in {target_lang}.\n"
-            f"Guidelines:\n"
-            f"1. Greet {contact or 'the prospect'} professionally and introduce yourself as {self.agent_name} from {caller}.\n"
-            f"2. Concretely reference {company}'s specific requirement or recent initiative to show direct relevance.\n"
-            f"3. End with a polite, natural conversational question asking if they have a brief minute to connect.\n"
-            f"4. Keep it strictly to 1 or 2 spoken sentences (under 35 words).\n"
-            f"5. IMPORTANT: Output ONLY the spoken dialogue. Do NOT include quotes, prefixes like '{self.agent_name}:', or explanations."
+            f"Task: Generate a natural, warm 1-2 sentence spoken opening pitch greeting in {target_lang}.\n"
+            f"Style Calibration (match concise, human phone speech):\n"
+            f"1. Greet {contact or 'the prospect'} warmly and introduce yourself as {self.agent_name} from {caller}.\n"
+            f"2. Mention {company}'s concrete context naturally without sounding scripted or reading a resume.\n"
+            f"3. End with a short conversational permission check (e.g., asking if they have a quick minute).\n"
+            f"4. Keep it strictly 1-2 short spoken sentences (under 32 words), easy for TTS to read aloud.\n"
+            f"5. Do NOT use em-dashes, parentheses, bullet points, quotes, prefixes like '{self.agent_name}:', or any markdown."
         )
 
-        provider = getattr(config, "LLM_PROVIDER", "ollama")
-        if provider == "ollama":
+        provider = (os.getenv("LLM_PROVIDER") or getattr(config, "LLM_PROVIDER", "groq")).strip().lower()
+        if provider == "groq":
+            try:
+                raw = self._get_groq_provider().generate(
+                    prompt=prompt,
+                    temperature=0.6,
+                    max_tokens=450,
+                )
+                cleaned = self._clean_pitch_text(raw)
+                if cleaned and len(cleaned) > 15:
+                    print(f"[AI] Dynamically generated Groq pitch ({language}): {cleaned}")
+                    return cleaned
+            except Exception as e:
+                print(f"[AI] Groq dynamic pitch generation notice ({e}), falling back to local Ollama...")
+                provider = "ollama"
+        elif provider == "sarvam" and getattr(config, "HAS_SARVAM_KEY", False):
+            try:
+                from ai.core.providers.sarvam import SarvamProvider
+                raw = SarvamProvider().generate(
+                    prompt=prompt,
+                    temperature=0.7,
+                    max_tokens=90,
+                )
+                cleaned = self._clean_pitch_text(raw)
+                if cleaned and len(cleaned) > 15:
+                    print(f"[AI] Dynamically generated Sarvam pitch ({language}): {cleaned}")
+                    return cleaned
+            except Exception as e:
+                print(f"[AI] Sarvam dynamic pitch generation notice ({e}), using personalized fallback.")
+        elif provider == "ollama":
             try:
                 client = self._get_client()
                 resp = client.chat(
@@ -345,16 +395,13 @@ class AIBrain:
         # Record user turn
         self.memory.add_turn("prospect", user_text, language=detected_language)
 
-        # Detect language switch
-        switch_hint = self._language_switch_hint(detected_language, self._prev_language)
+        # Build calibrated system prompt with active language lock and switch hint
+        prev_lang = self._prev_language
+        switch_hint = self._language_switch_hint(detected_language, prev_lang)
+        system_prompt = self._build_system_prompt(detected_language)
         self._prev_language = detected_language
 
-        # Build messages for LLM
-        system_prompt = self._get_system_prompt(detected_language)
         messages = [{"role": "system", "content": system_prompt}]
-
-        if switch_hint:
-            messages.append({"role": "system", "content": switch_hint})
 
         # Add recent conversation history (last N turns)
         history = self.memory.get_recent_history(n=6)
@@ -362,6 +409,9 @@ class AIBrain:
             role = turn.get("role", "user")
             content = turn.get("content") if "content" in turn else turn.get("text", "")
             messages.append({"role": role, "content": content})
+
+        if switch_hint:
+            messages.append({"role": "system", "content": switch_hint})
 
         # Sentence buffer for streaming TTS
         sentence_buffer = ""
@@ -409,8 +459,30 @@ class AIBrain:
         return clean_text
 
     def _stream_raw_tokens(self, messages: list[dict]) -> Generator[str, None, None]:
-        """Stream raw tokens from the selected LLM provider (Ollama by default)."""
-        provider = getattr(config, "LLM_PROVIDER", "ollama")
+        """Stream raw tokens from the selected LLM provider (Groq by default)."""
+        provider = (os.getenv("LLM_PROVIDER") or getattr(config, "LLM_PROVIDER", "groq")).strip().lower()
+
+        if provider == "groq":
+            yielded_any = False
+            try:
+                # Reasoning models (e.g. gpt-oss-120b) count reasoning tokens inside max_tokens,
+                # so keep budget >= 512 while enforcing brevity via prompt calibration.
+                groq_max_tokens = max(512, getattr(config, "MAX_RESPONSE_TOKENS", 150))
+                for token in self._get_groq_provider().generate_stream(
+                    prompt="",
+                    messages=messages,
+                    temperature=getattr(config, "GROQ_TEMPERATURE", 0.5),
+                    max_tokens=groq_max_tokens,
+                ):
+                    if token:
+                        yielded_any = True
+                        yield token
+                return
+            except Exception as e:
+                print(f"[AI] Groq streaming notice ({e})." + (" Falling back to local Ollama..." if not yielded_any else ""))
+                if yielded_any:
+                    return
+                provider = "ollama"
 
         if provider == "sarvam" and getattr(config, "HAS_SARVAM_KEY", False):
             from sarvamai import SarvamAI
@@ -472,8 +544,11 @@ class AIBrain:
         self.memory.add_turn("prospect", prospect_text, language)
 
         system_prompt = self._build_system_prompt(language)
+        switch_hint = self._language_switch_hint(language, self._prev_language)
         messages = [{"role": "system", "content": system_prompt}]
         messages.extend(self.memory.get_context_for_llm())
+        if switch_hint:
+            messages.append({"role": "system", "content": switch_hint})
 
         full_response = ""
         buffer = ""
@@ -525,8 +600,29 @@ class AIBrain:
     # ─── Helpers ─────────────────────────────────────────────────────
 
     def _build_system_prompt(self, language: str) -> str:
-        """Build the full system prompt including state hints and language-switch notice."""
+        """Build the full system prompt including style calibration, state hints, and language-switch notice."""
         system_prompt = self._get_system_prompt(language)
+
+        lang_script_guide = {
+            "en": ("English", "natural spoken English in Latin script"),
+            "hi": ("Hindi", "natural conversational Hindi/Hinglish in Devanagari script"),
+            "gu": ("Gujarati", "natural conversational Gujarati in Gujarati script"),
+            "mr": ("Marathi", "natural conversational Marathi in Devanagari script"),
+        }
+        target_name, script_note = lang_script_guide.get(language, ("English", "natural spoken English"))
+
+        # Calibrate API LLM output to match local Gemma 3 4B's natural, concise phone-call style
+        system_prompt += (
+            f"\n\n**SPOKEN VOICE CALIBRATION (STRICT):**\n"
+            f"- You are {self.agent_name}, calling on behalf of Vidur AI to speak with {self.company_name}.\n"
+            f"- Sound exactly like a real human SDR on a phone call: warm, direct, conversational, never corporate or essay-like.\n"
+            f"- Keep every turn to 1 or 2 short sentences (under 35 words total) and ask at most ONE clear question.\n"
+            f"- Answer what the prospect just said first before asking your next question.\n"
+            f"- Never repeat your opening greeting or re-introduce yourself if you already spoke earlier in the transcript.\n"
+            f"- Output plain spoken words only: no bullet points, no markdown, no parentheses, no em-dashes, no emojis, and no invented statistics.\n\n"
+            f"**MANDATORY OUTPUT LANGUAGE LOCK: {target_name} ({script_note}).**\n"
+            f"You MUST write your entire reply ONLY in {target_name}. Even if earlier messages in the conversation history were in another language, immediately reply in {target_name} now."
+        )
 
         # Inject language-switch hint when prospect changes language
         switch_hint = self._language_switch_hint(language, self._prev_language)
@@ -630,6 +726,9 @@ class AIBrain:
 
         # Remove URLs
         text = re.sub(r"https?://\S+", "", text)
+
+        # Normalize em-dashes / en-dashes to natural spoken commas
+        text = text.replace("—", ", ").replace("–", ", ")
 
         # Collapse whitespace
         text = re.sub(r"\n+", " ", text)

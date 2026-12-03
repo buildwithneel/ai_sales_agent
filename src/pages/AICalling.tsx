@@ -694,7 +694,7 @@ export const AICalling: React.FC = () => {
 
         setConnectingStageText(`Twilio PSTN carrier trunk active (SID: ${twilioCall.provider_call_id || twilioCall.id}). Ringing prospect...`);
         toast.success(`Twilio carrier call dispatched to ${effectivePhone || 'prospect'}`, {
-          description: 'PSTN trunk active. Audio powered by internal Sarvam Bulbul TTS + Ollama Gemma 3.',
+          description: 'PSTN trunk active. Audio powered by Groq AI + Sarvam Bulbul TTS.',
         });
 
         setTimeout(() => {

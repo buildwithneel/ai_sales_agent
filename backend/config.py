@@ -25,6 +25,20 @@ HAS_SARVAM_KEY = bool(
     and SARVAM_API_KEY.lower() not in ("your_sarvam_api_key_here", "your_api_key_here", "none", "null")
 )
 
+# Check for Groq API key availability
+GROQ_API_KEY = os.getenv("GROQ_API_KEY", "").strip()
+HAS_GROQ_KEY = bool(
+    GROQ_API_KEY
+    and GROQ_API_KEY.lower() not in ("your_groq_api_key_here", "your_api_key_here", "none", "null")
+)
+GROQ_BASE_URL = os.getenv("GROQ_BASE_URL", "https://api.groq.com/openai/v1").strip()
+GROQ_MODEL = os.getenv("GROQ_MODEL", "openai/gpt-oss-120b").strip()
+GROQ_STT_MODEL = os.getenv("GROQ_STT_MODEL", "whisper-large-v3-turbo").strip()
+GROQ_TTS_MODEL = os.getenv("GROQ_TTS_MODEL", "canopylabs/orpheus-v1-english").strip()
+GROQ_TTS_VOICE = os.getenv("GROQ_TTS_VOICE", "autumn").strip()
+GROQ_TEMPERATURE = float(os.getenv("GROQ_TEMPERATURE", "0.5"))
+GROQ_MAX_TOKENS = int(os.getenv("GROQ_MAX_TOKENS", "2048"))
+
 # ─── Audio Parameters ───────────────────────────────────────────────
 SAMPLE_RATE = 16000          # 16kHz for STT input
 TTS_SAMPLE_RATE = 24000      # 24kHz for TTS output (Sarvam & Edge TTS)
@@ -34,9 +48,9 @@ CHUNK_DURATION_S = 0.3       # 300ms audio chunks — more responsive VAD
 SILENCE_THRESHOLD_S = 0.6    # Seconds of silence before considering turn complete
 VAD_THRESHOLD = 0.5          # Silero VAD confidence threshold
 
-# ─── STT Config (Sarvam saaras:v3 with Whisper fallback) ────────────
-# Speech-to-Text uses Sarvam Cloud API when available, falls back to local Whisper
-STT_PROVIDER = os.getenv("STT_PROVIDER", "sarvam")
+# ─── STT Config (Groq Whisper / Sarvam saaras:v3 with local Whisper fallback) ───
+# Speech-to-Text uses Groq Cloud Whisper by default when GROQ_API_KEY is configured
+STT_PROVIDER = os.getenv("STT_PROVIDER", "groq").strip().lower()
 SARVAM_STT_MODEL = "saaras:v3"
 
 # Local Whisper fallback settings
@@ -47,13 +61,13 @@ STT_LANGUAGE = None  # Auto-detect by default
 STT_BEAM_SIZE = 3    # Beam search size for better accuracy
 STT_VAD_FILTER = True  # Enable VAD filtering to remove silence
 
-# ─── TTS Config (Exclusively Sarvam Bulbul v4) ──────────────────────
-# Text-to-Speech strictly uses Sarvam Cloud API
-TTS_PROVIDER = "sarvam"
+# ─── TTS Config (Sarvam Bulbul v4 / Optional Groq PlayAI / Edge-TTS fallback) ───
+TTS_PROVIDER = os.getenv("TTS_PROVIDER", "sarvam").strip().lower()
 SARVAM_TTS_MODEL = os.getenv("SARVAM_TTS_MODEL", "bulbul:v4")
 SARVAM_WS_URL = "wss://api.sarvam.ai/text-to-speech/ws"
 
 TTS_DEFAULT_LANGUAGE = "en"
+TTS_SPEED = float(os.getenv("TTS_SPEED", "1.25"))  # Speech playback speed multiplier (1.0 = default, 1.25 = natural fast)
 
 # Speaker voice — pick one from the 30+ Sarvam voices (e.g. ishita, kabir, shubh, priya).
 TTS_SPEAKER = os.getenv("TTS_SPEAKER", "ishita")
@@ -67,14 +81,15 @@ SARVAM_LANG_MAP = {
 }
 
 # ─── LLM & AI Provider Config ─────────────────────────────────────────
-# LLM Provider: Use Ollama (local Gemma model) by default for conversational AI
-# Only use Sarvam for STT/TTS, not for LLM
-LLM_PROVIDER = os.getenv("LLM_PROVIDER", "ollama")  # Changed from "sarvam" to "ollama"
-AI_PROVIDER = os.getenv("AI_PROVIDER", "ollama")     # Changed from "sarvam" to "ollama"
+# Voice Call & On-Call LLM Provider: Groq Cloud (with Ollama fallback)
+# Non-Call AI Tasks (Intelligence, Signals, NBA, Analysis): Local Ollama Gemma 3 4B
+LLM_PROVIDER = os.getenv("LLM_PROVIDER", "groq").strip().lower()
+AI_PROVIDER = os.getenv("AI_PROVIDER", "ollama").strip().lower()
 SARVAM_LLM_MODEL = os.getenv("SARVAM_LLM_MODEL", "sarvam-105b")
 
-# AI Model defaults to Ollama Gemma
-AI_MODEL = os.getenv("AI_MODEL", "gemma3:4b")  # Gemma 3 4B model via Ollama
+# AI Model defaults to Groq openai/gpt-oss-120b when AI_PROVIDER=groq
+_default_ai_model = GROQ_MODEL if AI_PROVIDER == "groq" else "gemma3:4b"
+AI_MODEL = os.getenv("AI_MODEL", _default_ai_model)
 AI_TEMPERATURE = float(os.getenv("AI_TEMPERATURE", "0.5"))
 AI_TIMEOUT = float(os.getenv("AI_TIMEOUT", "60.0"))
 
@@ -109,4 +124,4 @@ SUPPORTED_LANGUAGES = {
 
 # ─── Pipeline ────────────────────────────────────────────────────────
 MAX_CONVERSATION_TURNS = 20
-MAX_RESPONSE_TOKENS = 150    # Short responses for conversational pace — 1-3 sentences
+MAX_RESPONSE_TOKENS = 400    # Short responses for conversational pace — 1-3 sentences (leaves headroom for reasoning tokens)

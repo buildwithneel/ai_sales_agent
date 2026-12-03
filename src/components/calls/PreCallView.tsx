@@ -259,7 +259,7 @@ export const PreCallView: React.FC<PreCallViewProps> = ({
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-1.5 text-primary font-semibold text-xs">
                 <Sparkles className="w-3.5 h-3.5 text-primary animate-pulse" />
-                <span>AI Dynamically Generated Opening Pitch (Ollama)</span>
+                <span>AI Dynamically Generated Opening Pitch (Groq)</span>
               </div>
               <div className="flex items-center gap-2">
                 {onOpenEmailModal && (
@@ -279,7 +279,7 @@ export const PreCallView: React.FC<PreCallViewProps> = ({
                     onClick={onRegeneratePitch}
                     disabled={isGeneratingPitch}
                     className="inline-flex items-center gap-1 text-[11px] font-mono text-primary hover:text-primary-hover transition-colors disabled:opacity-50 cursor-pointer"
-                    title="Regenerate dynamic pitch with Ollama"
+                    title="Regenerate dynamic pitch with Groq AI"
                   >
                     <RotateCcw className={`w-3 h-3 ${isGeneratingPitch ? 'animate-spin' : ''}`} />
                     <span>{isGeneratingPitch ? 'Generating...' : 'Regenerate Pitch'}</span>
