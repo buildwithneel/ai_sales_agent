@@ -301,10 +301,12 @@ async def twilio_voice_webhook(
 
     # Resolve base_url: prioritize the incoming host header that Twilio reached us on
     host_header = request.headers.get("host", "").strip()
-    if host_header and "localhost" not in host_header and "127.0.0.1" not in host_header:
+    if host_header and "localhost" not in host_header and "127.0.0.1" not in host_header and "testserver" not in host_header:
         base_url = f"https://{host_header}"
         try:
-            with open("/home/megh/working/ai_sales_agent/logs/tunnel_url.txt", "w") as f:
+            tunnel_txt = os.path.abspath(os.path.join(os.path.dirname(__file__), "../../../../logs/tunnel_url.txt"))
+            os.makedirs(os.path.dirname(tunnel_txt), exist_ok=True)
+            with open(tunnel_txt, "w") as f:
                 f.write(base_url)
         except Exception:
             pass
@@ -341,6 +343,64 @@ async def twilio_voice_webhook(
 
         twiml = TwilioService.generate_audio_voicemail_twiml(audio_url=audio_url)
         return Response(content=twiml, media_type="application/xml")
+
+    # 2. Human Pickup — Serve pre-synthesized opening pitch or synthesize on demand
+    meta = dict(call.metadata_json or {}) if call else {}
+    cached_audio_id = meta.get("opening_audio_id")
+    opening_pitch = meta.get("opening_pitch")
+
+    if cached_audio_id and get_audio_bytes(cached_audio_id):
+        audio_id = cached_audio_id
+        logger.info(f"[Twilio Voice] Instant dispatch: Serving pre-synthesized audio ({audio_id}) for call {call_id}")
+        if opening_pitch:
+            brain = get_or_create_brain(call, language=lang)
+            if not any(t.role == "agent" for t in brain.memory.turns):
+                brain.memory.add_turn("agent", opening_pitch, lang)
+            brain._prev_language = lang
+    else:
+        company_name = "your company"
+        prospect_name = "there"
+        requirement = ""
+        if call and call.lead:
+            company_name = call.lead.company_name or company_name
+            prospect_name = call.lead.contact_name or prospect_name
+            requirement = call.lead.requirement or ""
+
+        brain = get_or_create_brain(call, language=lang)
+        if not opening_pitch:
+            opening_pitch = brain.generate_dynamic_opening_pitch(
+                prospect_name=prospect_name,
+                company_name=company_name,
+                requirement=requirement,
+                language=lang,
+            )
+
+        if not any(t.role == "agent" for t in brain.memory.turns):
+            brain.memory.add_turn("agent", opening_pitch, lang)
+        brain._prev_language = lang
+
+        audio_id, _ = synthesize_speech_to_wav(opening_pitch, language=lang)
+
+    audio_url = f"{base_url}/api/telephony/audio/{audio_id}.wav"
+    gather_url = f"{base_url}/api/telephony/twilio/gather?call_id={call.id if call else ''}&lang={lang}"
+
+    if call:
+        call.status = "in_progress"
+        if opening_pitch and not call.transcript:
+            call.transcript = f"[Agent]: {opening_pitch}"
+        if answered_by:
+            meta["carrier_answered_by"] = answered_by
+            call.metadata_json = meta
+        db.commit()
+
+    logger.info(f"[Twilio Voice] Serving opening pitch via internal TTS ({audio_url}) for call {call_id}")
+    twiml = TwilioService.generate_audio_greeting_twiml(
+        audio_url=audio_url,
+        gather_action_url=gather_url,
+        fallback_text=opening_pitch,
+        language=lang,
+    )
+    return Response(content=twiml, media_type="application/xml")
 
 
 # ──────────────────────────────────────────────────────────────────────────────
@@ -394,22 +454,13 @@ async def twilio_gather_webhook(
     elif lang:
         current_lang = lang.lower()
 
-    # 2. Check if prospect text indicates a dynamic language switch (Unicode script or explicit request)
-    lower_speech = speech_result.lower()
-    gujarati_chars = sum(1 for c in speech_result if "\u0A80" <= c <= "\u0AFF")
-    devanagari_chars = sum(1 for c in speech_result if "\u0900" <= c <= "\u097F")
-    total_chars = max(len(speech_result), 1)
-
-    if gujarati_chars / total_chars > 0.15 or any(w in lower_speech for w in ["in gujarati", "gujarati ma", "gujarati please", "爼伶ｫ≒ｪ憫ｪｰ爼ｾ爼､爿"]):
-        current_lang = "gu"
-    elif devanagari_chars / total_chars > 0.15:
-        current_lang = "mr" if current_lang == "mr" else "hi"
-    elif any(w in lower_speech for w in ["in hindi", "hindi mein", "hindi please", "爨ｹ爨ｿ爨も､ｦ爭"]):
-        current_lang = "hi"
-    elif any(w in lower_speech for w in ["in marathi", "marathi madhe", "marathi please", "爨ｮ爨ｰ爨ｾ爨�爭"]):
-        current_lang = "mr"
-    elif any(w in lower_speech for w in ["in english", "english please", "speak english"]):
-        current_lang = "en"
+    # 2. Check if prospect text indicates a dynamic language switch (EN, HI, GU, MR)
+    from ai.language import resolve_turn_language
+    current_lang = resolve_turn_language(
+        transcript=speech_result,
+        stt_language=None,
+        fallback_language=current_lang,
+    )
 
     if call and call.language != current_lang:
         call.language = current_lang

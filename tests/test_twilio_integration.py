@@ -11,6 +11,7 @@ import os
 import sys
 import uuid
 import unittest
+from unittest.mock import patch
 from fastapi.testclient import TestClient
 
 WORKSPACE_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -35,7 +36,11 @@ class TestTwilioIntegration(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         # In-memory SQLite for isolated test execution
-        cls.engine = create_engine("sqlite:///:memory:", echo=False)
+        cls.engine = create_engine(
+            "sqlite:///:memory:",
+            connect_args={"check_same_thread": False},
+            echo=False,
+        )
         Base.metadata.create_all(bind=cls.engine)
         cls.Session = sessionmaker(autocommit=False, autoflush=False, bind=cls.engine)
         cls.db = cls.Session()
@@ -122,38 +127,41 @@ class TestTwilioIntegration(unittest.TestCase):
 
     def test_04_twilio_outbound_pstn_dispatch(self):
         """Verify TwilioService.make_outbound_call initiates PSTN carrier dispatch."""
-        dispatch = TwilioService.make_outbound_call(
-            to_phone="+91-98765-43210",
-            from_phone="+1-555-0199",
-            call_id=uuid.uuid4(),
-            language="hi",
-            enable_amd=True,
-        )
+        with patch.object(TwilioService, "is_live_configured", return_value=False):
+            dispatch = TwilioService.make_outbound_call(
+                to_phone="+91-98765-43210",
+                from_phone="+1-555-0199",
+                call_id=uuid.uuid4(),
+                language="hi",
+                enable_amd=True,
+            )
         self.assertEqual(dispatch["provider"], "twilio")
         self.assertTrue(dispatch["provider_call_id"].startswith("CA"))
         self.assertEqual(len(dispatch["provider_call_id"]), 34)
 
     def test_05_telephony_service_dial_and_hangup(self):
         """Verify TelephonyService.dial_outbound creates call in DB and hangup terminates it."""
-        call = TelephonyService.dial_outbound(
-            db=self.db,
-            lead_id=self.lead.id,
-            owner_id=self.owner_id,
-            to_phone="+91-98765-43210",
-            language="en",
-            carrier="twilio",
-            enable_amd=True,
-        )
+        with patch.object(TwilioService, "is_live_configured", return_value=False):
+            call = TelephonyService.dial_outbound(
+                db=self.db,
+                lead_id=self.lead.id,
+                owner_id=self.owner_id,
+                to_phone="+91-98765-43210",
+                language="en",
+                carrier="twilio",
+                enable_amd=True,
+            )
         self.assertEqual(call.provider, "twilio")
         self.assertTrue(call.provider_call_id.startswith("CA"))
         self.assertEqual(call.status, "in_progress")
 
         # Test hangup
-        terminated_call = TelephonyService.hangup_call(
-            db=self.db,
-            call_id=call.id,
-            owner_id=self.owner_id,
-        )
+        with patch.object(TwilioService, "is_live_configured", return_value=False):
+            terminated_call = TelephonyService.hangup_call(
+                db=self.db,
+                call_id=call.id,
+                owner_id=self.owner_id,
+            )
         self.assertEqual(terminated_call.status, "completed")
         self.assertIsNotNone(terminated_call.completed_at)
 
@@ -179,12 +187,49 @@ class TestTwilioIntegration(unittest.TestCase):
 
     def test_07_twilio_sms_dispatch(self):
         """Verify TwilioService.send_sms dispatches message with valid SID."""
-        sms_res = TwilioService.send_sms(
-            to_phone="+91-98765-43210",
-            body="Your product demo is scheduled for Thursday at 3 PM.",
-        )
+        with patch.object(TwilioService, "is_live_configured", return_value=False):
+            sms_res = TwilioService.send_sms(
+                to_phone="+91-98765-43210",
+                body="Your product demo is scheduled for Thursday at 3 PM.",
+            )
         self.assertTrue(sms_res["success"])
         self.assertTrue(sms_res["sid"].startswith("SM"))
+
+    def test_08_twilio_voice_webhook_human_pickup(self):
+        """Verify /api/telephony/twilio/voice returns valid TwiML XML when a human answers."""
+        from fastapi import FastAPI
+        from app.api.routes.telephony import router as telephony_router
+        from app.db.database import get_db
+
+        test_app = FastAPI()
+        test_app.include_router(telephony_router, prefix="/api")
+
+        def override_get_db():
+            yield self.db
+
+        test_app.dependency_overrides[get_db] = override_get_db
+        client = TestClient(test_app)
+
+        with patch.object(TwilioService, "is_live_configured", return_value=False):
+            call = TelephonyService.dial_outbound(
+                db=self.db,
+                lead_id=self.lead.id,
+                owner_id=self.owner_id,
+                to_phone="+91-98765-43210",
+                language="en",
+                carrier="twilio",
+                enable_amd=True,
+            )
+
+        resp = client.post(
+            f"/api/telephony/twilio/voice?call_id={call.id}&lang=en",
+            data={"CallSid": call.provider_call_id, "AnsweredBy": "human"},
+        )
+        self.assertEqual(resp.status_code, 200)
+        self.assertIn("application/xml", resp.headers.get("content-type", ""))
+        self.assertIn("<Play>", resp.text)
+        self.assertIn("<Gather", resp.text)
+        self.assertIn("/api/telephony/twilio/gather", resp.text)
 
 
 if __name__ == "__main__":
