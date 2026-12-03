@@ -15,6 +15,7 @@ import sys
 import os
 import uuid
 from datetime import datetime, timezone, timedelta
+from unittest.mock import patch
 from sqlalchemy import select
 
 # Setup environment
@@ -76,6 +77,9 @@ def run_tests():
     init_db()
     db = SessionLocal()
 
+    from app.services.twilio_service import TwilioService
+    twilio_patcher = patch.object(TwilioService, "is_live_configured", return_value=False)
+    twilio_patcher.start()
     try:
         # Ensure valid profile for foreign key
         existing_profile = db.scalars(select(Profile)).first()
@@ -210,6 +214,7 @@ def run_tests():
             db.commit()
         except Exception:
             pass
+        twilio_patcher.stop()
         db.close()
 
     print("\n" + "=" * 70)

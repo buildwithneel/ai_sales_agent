@@ -153,8 +153,8 @@ class CallStartRequest(BaseModel):
     companyName: str
     contactName: str
     contactRole: Optional[str] = "Decision Maker"
-    contactPhone: Optional[str] = "+918320441189"
-    contactEmail: Optional[str] = "meghrana2007@gmail.com"
+    contactPhone: Optional[str] = None
+    contactEmail: Optional[str] = None
     language: str = "en"
     companyInfo: Optional[str] = None
     services: Optional[str] = None
@@ -389,8 +389,8 @@ async def start_call(request: CallStartRequest, background_tasks: BackgroundTask
             "companyName": request.companyName,
             "contactName": request.contactName,
             "contactRole": request.contactRole,
-            "contactPhone": request.contactPhone or os.getenv("DEFAULT_DESTINATION_PHONE", "+918320441189"),
-            "contactEmail": request.contactEmail or os.getenv("DEFAULT_DESTINATION_EMAIL", "meghrana2007@gmail.com"),
+            "contactPhone": request.contactPhone or os.getenv("DEFAULT_DESTINATION_PHONE") or "+918320441189",
+            "contactEmail": request.contactEmail or os.getenv("DEFAULT_DESTINATION_EMAIL") or os.getenv("SMTP_USER") or "meghrana2007@gmail.com",
             "language": request.language,
             "timezone": request.timezone,
             "bypassTimezoneCheck": request.bypassTimezoneCheck,
@@ -417,9 +417,9 @@ async def start_call(request: CallStartRequest, background_tasks: BackgroundTask
             if session_ref:
                 session_ref["outcome"] = "human_transfer_requested"
                 lead_id_val = session_ref.get("leadId")
-                phone_val = session_ref.get("contactPhone") or os.getenv("DEFAULT_DESTINATION_PHONE", "+918320441189")
-                email_val = session_ref.get("contactEmail") or os.getenv("DEFAULT_DESTINATION_EMAIL", "meghrana2007@gmail.com")
-                name_val = session_ref.get("contactName") or "Megh Rana"
+                phone_val = session_ref.get("contactPhone") or os.getenv("DEFAULT_DESTINATION_PHONE") or "+918320441189"
+                email_val = session_ref.get("contactEmail") or os.getenv("DEFAULT_DESTINATION_EMAIL") or os.getenv("SMTP_USER") or "meghrana2007@gmail.com"
+                name_val = session_ref.get("contactName") or "Valued Partner"
                 try:
                     from app.db.database import SessionLocal
                     from app.services.calendly_service import CalendlyService
@@ -942,17 +942,28 @@ async def list_sessions():
 @app.get("/api/config")
 async def get_config():
     """Get current configuration"""
+    llm_provider = getattr(config, "LLM_PROVIDER", "groq")
+    stt_provider = getattr(config, "STT_PROVIDER", "groq")
+    ai_provider = getattr(config, "AI_PROVIDER", "groq")
+    ai_model = getattr(config, "AI_MODEL", getattr(config, "GROQ_MODEL", "openai/gpt-oss-120b"))
     return {
         "supportedLanguages": config.SUPPORTED_LANGUAGES,
         "maxConversationTurns": config.MAX_CONVERSATION_TURNS,
         "streamingEnabled": config.STREAMING_PIPELINE,
-        "sttProvider": getattr(config, "STT_PROVIDER", "sarvam"),
-        "llmProvider": getattr(config, "LLM_PROVIDER", "ollama"),
+        "sttProvider": stt_provider,
+        "llmProvider": llm_provider,
         "ttsProvider": getattr(config, "TTS_PROVIDER", "sarvam"),
-        "aiProvider": getattr(config, "AI_PROVIDER", "ollama"),
+        "aiProvider": ai_provider,
+        "aiModel": ai_model,
+        "groqModel": getattr(config, "GROQ_MODEL", "openai/gpt-oss-120b"),
+        "groqSttModel": getattr(config, "GROQ_STT_MODEL", "whisper-large-v3-turbo"),
+        "groqKeyConfigured": getattr(config, "HAS_GROQ_KEY", False),
         "sarvamKeyConfigured": getattr(config, "HAS_SARVAM_KEY", False),
         "mode": "voice_interactive",
-        "instruction": "This is a real voice agent powered by Sarvam AI. You will talk through your microphone."
+        "instruction": (
+            f"Real-time voice agent powered by {ai_provider.upper()} ({ai_model}) "
+            f"with {stt_provider.upper()} STT and {getattr(config, 'TTS_PROVIDER', 'sarvam').upper()} TTS."
+        ),
     }
 
 @app.websocket("/ws/call/{session_id}")
@@ -1031,10 +1042,61 @@ class IntelligenceAnalyzeRequest(BaseModel):
 @app.post("/api/intelligence/analyze")
 async def analyze_lead_intelligence(req: IntelligenceAnalyzeRequest):
     """
-    Execute AI Intelligence Services (Why Now, Buying Signals, Next Best Action, Lead Scoring).
+    Execute AI Intelligence Services (Why Now, Buying Signals, Next Best Action, Lead Scoring)
+    using the configured AI provider (Groq Cloud by default) with deterministic fallback.
     """
     try:
-        # Generate synthesized intelligence from lead context
+        from ai.core.factory import get_ai_provider
+        from ai.core.structured_output import StructuredOutputValidator
+        from pydantic import BaseModel as PydanticBaseModel, Field as PydanticField
+        from typing import List as TypingList
+
+        class _SignalItem(PydanticBaseModel):
+            type: str
+            strength: str
+            description: str
+
+        class _RecommendedAction(PydanticBaseModel):
+            label: str
+            actionType: str
+            urgency: str
+            channel: str
+
+        class _LiveIntelOutput(PydanticBaseModel):
+            signals: TypingList[_SignalItem] = PydanticField(default_factory=list)
+            whyNow: str = ""
+            intentScore: int = 75
+            recommendedAction: _RecommendedAction
+
+        provider = get_ai_provider()
+        prompt = (
+            f"Analyze this B2B sales lead and return JSON with signals, whyNow, intentScore (0-100), and recommendedAction.\n"
+            f"- Company: {req.companyName}\n"
+            f"- Industry: {req.industry or 'Technology'}\n"
+            f"- Prospect: {req.prospectName or 'Decision Maker'}\n"
+            f"- Requirement: {req.requirement or 'Not specified'}\n"
+            f"- Transcript Snippet: {req.transcriptText or 'None provided'}\n"
+        )
+        try:
+            ai_res = await provider.generate_structured_async(
+                prompt=prompt,
+                schema=_LiveIntelOutput,
+                system_prompt="You are a B2B revenue intelligence analyst. Return grounded, concise JSON only.",
+            )
+            return {
+                "status": "success",
+                "provider": provider.provider_name,
+                "model": provider.model,
+                "companyName": req.companyName,
+                "signals": [s.model_dump() for s in ai_res.signals],
+                "whyNow": ai_res.whyNow,
+                "intentScore": max(0, min(100, int(ai_res.intentScore))),
+                "recommendedAction": ai_res.recommendedAction.model_dump(),
+            }
+        except Exception as ai_err:
+            print(f"[Intelligence] AI provider fallback notice ({ai_err}), returning baseline intelligence.")
+
+        # Deterministic fallback if API key is missing or provider unreachable
         signals = [
             {
                 "type": "Market Expansion",
@@ -1058,6 +1120,7 @@ async def analyze_lead_intelligence(req: IntelligenceAnalyzeRequest):
 
         return {
             "status": "success",
+            "provider": "fallback",
             "companyName": req.companyName,
             "signals": signals,
             "whyNow": why_now,

@@ -111,34 +111,107 @@ def is_human_transfer_requested(text: str) -> bool:
 
 class CalendlyService:
     @staticmethod
+    def _is_dummy_email(email: Optional[str]) -> bool:
+        if not email or not isinstance(email, str):
+            return True
+        clean = email.strip().lower()
+        if "@" not in clean:
+            return True
+        dummy_markers = (
+            ".internal",
+            ".example",
+            ".invalid",
+            ".local",
+            "example.com",
+            "acmelogistics",
+            "cloudscalesystems",
+            "apexdynamics",
+        )
+        return any(m in clean for m in dummy_markers)
+
+    @staticmethod
+    def _is_dummy_phone(phone: Optional[str]) -> bool:
+        if not phone or not isinstance(phone, str):
+            return True
+        digits = re.sub(r"\D", "", phone)
+        if len(digits) < 7:
+            return True
+        return any(d in digits for d in ("9876543210", "5550199", "5550100", "1234567890")) or "555-0" in phone
+
+    @staticmethod
+    def _get_default_email() -> str:
+        env_email = os.getenv("DEFAULT_DESTINATION_EMAIL", "").strip()
+        if env_email:
+            return env_email
+        smtp_user = os.getenv("SMTP_USER", "").strip()
+        if smtp_user and "@" in smtp_user:
+            return smtp_user
+        return "meghrana2007@gmail.com"
+
+    @staticmethod
+    def _get_default_phone() -> str:
+        env_phone = os.getenv("DEFAULT_DESTINATION_PHONE", "").strip()
+        if env_phone:
+            return TwilioService.normalize_phone_number(env_phone)
+        return "+918320441189"
+
+    @staticmethod
     def resolve_base_calendly_url(business: Optional[Business] = None) -> str:
         """Determines the active Calendly URL for the organization or default."""
         try:
             from dotenv import load_dotenv
-            load_dotenv(override=False)
+            backend_env = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", ".env"))
+            if os.path.isfile(backend_env):
+                load_dotenv(backend_env, override=False)
+            else:
+                load_dotenv(override=False)
         except Exception:
             pass
 
+        def _is_usable_calendly(url: Optional[str]) -> bool:
+            if not url:
+                return False
+            clean = url.strip().rstrip("/")
+            if not clean.startswith("http"):
+                return False
+            if "vidur-sales" in clean.lower():
+                return False
+            # Reject bare calendly.com homepage without a username/event slug
+            if clean.lower() in ("https://calendly.com", "http://calendly.com"):
+                return False
+            return True
+
         # 1. Check if business has a valid customized Calendly URL (not dummy placeholder)
-        if business and business.calendly_url and "vidur-sales" not in business.calendly_url:
+        if business and _is_usable_calendly(business.calendly_url):
             return business.calendly_url.strip()
 
         # 2. Check environment variable
         env_url = os.getenv("DEFAULT_CALENDLY_URL", "").strip()
-        if env_url and "vidur-sales" not in env_url:
+        if _is_usable_calendly(env_url):
             return env_url
 
         return "https://calendly.com/meghrana2007/30min"
 
-    @staticmethod
-    def build_direct_calendly_url(base_url: str, lead: Lead, tracking_id: UUID) -> str:
+    @classmethod
+    def build_direct_calendly_url(
+        cls,
+        base_url: str,
+        lead: Lead,
+        tracking_id: UUID,
+        contact_name: Optional[str] = None,
+        contact_email: Optional[str] = None,
+    ) -> str:
         """
         Appends pre-fill parameters and tracking metadata to a standard free-tier Calendly URL.
         Calendly supports: ?name=...&email=...&a1=...
         """
+        resolved_name = contact_name or (lead.contact_name if lead else None) or "Valued Partner"
+        raw_email = contact_email or (lead.contact_email if lead else None)
+        resolved_email = cls._get_default_email() if cls._is_dummy_email(raw_email) else raw_email.strip()
+
         params = {
-            "name": lead.contact_name or "Valued Partner",
-            "email": lead.contact_email or os.getenv("DEFAULT_DESTINATION_EMAIL", "meghrana2007@gmail.com"),
+            "name": resolved_name,
+            "email": resolved_email,
             "a1": str(tracking_id),
             "utm_source": "vidur_ai_voice_agent",
             "utm_campaign": "in_call_human_transfer",
@@ -194,8 +267,8 @@ class CalendlyService:
         """
         Dispatches SMS with the Calendly link to lead and creates CalendlyTracking record.
         """
-        default_phone = os.getenv("DEFAULT_DESTINATION_PHONE", "+918320441189")
-        default_email = os.getenv("DEFAULT_DESTINATION_EMAIL", "meghrana2007@gmail.com")
+        default_phone = cls._get_default_phone()
+        default_email = cls._get_default_email()
 
         lead = None
         if lead_id:
@@ -205,37 +278,49 @@ class CalendlyService:
             except (ValueError, TypeError):
                 lead = None
 
-        if not lead:
-            # Fallback 1: Find the most recent lead in database
-            lead = db.scalars(select(Lead).order_by(Lead.created_at.desc())).first()
+        # If lead_id was a non-UUID (e.g. demo slug "lead-101"), try matching by contact details
+        # rather than blindly grabbing an unrelated lead from the DB
+        if not lead and contact_email and not cls._is_dummy_email(contact_email):
+            lead = db.scalars(select(Lead).where(Lead.contact_email == contact_email.strip())).first()
+        if not lead and contact_phone and not cls._is_dummy_phone(contact_phone):
+            clean_search_phone = TwilioService.normalize_phone_number(contact_phone)
+            lead = db.scalars(
+                select(Lead).where(Lead.contact_phone.in_([contact_phone.strip(), clean_search_phone]))
+            ).first()
+        if not lead and contact_name:
+            lead = db.scalars(select(Lead).where(Lead.contact_name == contact_name.strip())).first()
+
+        # Resolve phone: prioritize non-dummy contact_phone -> non-dummy lead phone -> default_phone
+        if contact_phone and not cls._is_dummy_phone(contact_phone):
+            phone = TwilioService.normalize_phone_number(contact_phone)
+        elif lead and lead.contact_phone and not cls._is_dummy_phone(lead.contact_phone):
+            phone = TwilioService.normalize_phone_number(lead.contact_phone)
+        else:
+            phone = default_phone
+
+        # Resolve email: prioritize non-dummy contact_email -> non-dummy lead email -> default_email
+        if contact_email and not cls._is_dummy_email(contact_email):
+            target_email = contact_email.strip()
+        elif lead and lead.contact_email and not cls._is_dummy_email(lead.contact_email):
+            target_email = lead.contact_email.strip()
+        else:
+            target_email = default_email
 
         if not lead:
-            # Fallback 2: Generate an ad-hoc lead record
+            # Create a clean lead record for this session instead of hijacking an unrelated lead
+            default_biz = db.scalars(select(Business)).first()
             lead = Lead(
                 id=uuid.uuid4(),
-                company_name="Acme Logistics Solutions",
-                contact_name=contact_name or "Megh Rana",
-                contact_phone=default_phone,
-                contact_email=default_email,
+                business_id=default_biz.id if default_biz else None,
+                company_name=(default_biz.name if default_biz else "Vidur AI Prospect"),
+                contact_name=contact_name or "Valued Partner",
+                contact_phone=phone,
+                contact_email=target_email,
                 status="contacted",
                 preferred_language=language,
             )
             db.add(lead)
             db.flush()
-
-        # Resolve phone: prioritized contact_phone -> lead phone -> default_phone
-        raw_phone = contact_phone or (lead.contact_phone if lead else None) or default_phone
-        if any(d in raw_phone for d in ("98765 43210", "9876543210", "555-0", "5550")):
-            phone = default_phone
-        else:
-            phone = raw_phone
-
-        # Resolve email: prioritized contact_email -> lead email -> default_email
-        raw_email = contact_email or (lead.contact_email if lead else None) or default_email
-        if any(d in raw_email for d in ("example.internal", "acmelogistics", "cloudscalesystems", "apexdynamics")):
-            target_email = default_email
-        else:
-            target_email = raw_email
 
         if contact_name and lead and (not lead.contact_name or "Acme" in lead.contact_name):
             lead.contact_name = contact_name
@@ -246,17 +331,26 @@ class CalendlyService:
 
         tracking_id = uuid.uuid4()
         base_calendly = cls.resolve_base_calendly_url(business)
-        target_calendly_url = cls.build_direct_calendly_url(base_calendly, lead, tracking_id)
+        target_calendly_url = cls.build_direct_calendly_url(
+            base_calendly,
+            lead,
+            tracking_id,
+            contact_name=contact_name or lead.contact_name,
+            contact_email=target_email,
+        )
 
-        # Smart redirect tracking link if public server URL is known, else direct Calendly URL
+        # Smart redirect tracking link if public server URL is known (env, tunnel, or request host)
+        resolved_server_url = TwilioService.get_public_base_url(fallback_url=server_base_url)
         is_public_tunnel = False
-        if server_base_url:
-            clean = server_base_url.strip().lower()
-            if clean.startswith("https://") and not any(h in clean for h in ("localhost", "127.0.0.1", "0.0.0.0", "app.vidur.in", "vidur.in")):
+        if resolved_server_url:
+            clean = resolved_server_url.strip().lower()
+            if clean.startswith("https://") and not any(
+                h in clean for h in ("localhost", "127.0.0.1", "0.0.0.0", "app.vidur.in", "vidur.in")
+            ):
                 is_public_tunnel = True
 
         if is_public_tunnel:
-            clean_server = server_base_url.rstrip("/")
+            clean_server = resolved_server_url.rstrip("/")
             dispatch_link = f"{clean_server}/api/calendly/b/{tracking_id}"
         else:
             dispatch_link = target_calendly_url
@@ -268,8 +362,7 @@ class CalendlyService:
         sms_res = TwilioService.send_sms(to_phone=phone, body=sms_text)
         logger.info(f"[Calendly Service] Sent SMS to {phone} (SID: {sms_res.get('sid')}): {dispatch_link}")
 
-        # Dispatch Calendly Invite via Email
-        target_email = (lead.contact_email if lead and lead.contact_email else None) or os.getenv("DEFAULT_DESTINATION_EMAIL", "meghrana2007@gmail.com")
+        # Dispatch Calendly Invite via Email using the resolved, non-dummy target_email
         email_delivery_id = None
         email_mode = None
         if target_email:
@@ -481,7 +574,7 @@ class CalendlyService:
             }
 
         lead = db.scalars(select(Lead).where(Lead.id == tracking.lead_id)).first()
-        target_phone = tracking.phone_number or (lead.contact_phone if lead else None) or os.getenv("DEFAULT_DESTINATION_PHONE", "+918320441189")
+        target_phone = tracking.phone_number or (lead.contact_phone if lead else None) or cls._get_default_phone()
 
         business = None
         if lead.business_id:
@@ -527,7 +620,7 @@ class CalendlyService:
             db=db,
             lead_id=lead.id,
             owner_id=resolved_owner_id,
-            to_phone=tracking.phone_number,
+            to_phone=target_phone,
             language=lang,
             carrier="twilio",
             enable_amd=True,
