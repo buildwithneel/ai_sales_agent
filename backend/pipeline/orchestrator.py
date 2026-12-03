@@ -588,62 +588,23 @@ class PipelineOrchestrator:
 
     def _detect_language_text(self, text: str) -> str:
         """
-        Heuristic language detection for text mode.
-        Checks Unicode ranges for Devanagari, Gujarati script.
-        Falls back to English.
+        Multilingual language detection for text mode (EN, HI, GU, MR).
         """
-        devanagari = sum(1 for c in text if "\u0900" <= c <= "\u097F")
-        gujarati = sum(1 for c in text if "\u0A80" <= c <= "\u0AFF")
-        total = len(text)
-
-        if total == 0:
-            return "en"
-        if gujarati / total > 0.15:
-            return "gu"
-        if devanagari / total > 0.15:
-            # Marathi uses Devanagari but has distinct vocabulary — Whisper handles
-            # this in voice mode; in text mode we default to Hindi for Devanagari.
-            return "hi"
-        return "en"
+        from ai.language import resolve_turn_language
+        return resolve_turn_language(text, stt_language=None, fallback_language=self.language)
 
     @staticmethod
     def _resolve_turn_language(transcript: str, stt_language: str, fallback_language: str = "en") -> str:
         """
-        Determine the effective conversation language for the turn.
-        Checks for:
-        1. Explicit user request to switch language (e.g. 'Can we speak in Hindi?', 'हिंदी में बात करो')
-        2. Script detection from transcript (Devanagari -> Hindi/Marathi, Gujarati script -> Gujarati)
-        3. STT detected language (if recognized)
-        4. Current session language fallback
+        Determine the effective conversation language for the turn across EN, HI, GU, MR.
+        Delegates to the shared multilingual resolver so voice and PSTN modes stay consistent.
         """
-        lower = transcript.lower().strip()
-
-        # 1. Explicit switch request patterns
-        switch_patterns = [
-            (r"\b(in hindi|to hindi|speak hindi|talk in hindi|switch to hindi|hindi please|hindi mein|हिंदी)\b", "hi"),
-            (r"\b(in gujarati|to gujarati|speak gujarati|talk in gujarati|switch to gujarati|gujarati please|gujarati ma|ગુજરાતી)\b", "gu"),
-            (r"\b(in marathi|to marathi|speak marathi|talk in marathi|switch to marathi|marathi please|marathi madhe|मराठी)\b", "mr"),
-            (r"\b(in english|to english|speak english|talk in english|switch to english|english please|अंग्रेजी)\b", "en"),
-        ]
-        for pattern, lang_code in switch_patterns:
-            if re.search(pattern, lower):
-                print(f"[Language Switch] User requested switch to {lang_code.upper()} in speech: '{transcript}'")
-                return lang_code
-
-        # 2. Script heuristics from transcript characters
-        gujarati = sum(1 for c in transcript if "\u0A80" <= c <= "\u0AFF")
-        devanagari = sum(1 for c in transcript if "\u0900" <= c <= "\u097F")
-        total = max(len(transcript), 1)
-
-        if gujarati / total > 0.15:
-            return "gu"
-        if devanagari / total > 0.15:
-            if stt_language in ("mr", "mr-IN") or fallback_language == "mr":
-                return "mr"
-            return "hi"
-
-        # 3. STT detected language if recognized
-        if stt_language in config.SUPPORTED_LANGUAGES:
-            return stt_language
-
-        return fallback_language or "en"
+        from ai.language import resolve_turn_language
+        resolved = resolve_turn_language(
+            transcript=transcript,
+            stt_language=stt_language,
+            fallback_language=fallback_language,
+        )
+        if resolved != (fallback_language or "en"):
+            print(f"[Language Switch] Active conversation language -> {resolved.upper()} (from '{transcript[:60]}')")
+        return resolved
