@@ -16,6 +16,7 @@ import threading
 import queue
 import sys
 import os
+from typing import Optional
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import config
@@ -32,9 +33,11 @@ class TTSEngine:
         if raw_model in ("bulbul:v4", "v4", "bulbul:4"):
             raw_model = "bulbul:v4-flash"
         self.model = raw_model
-        self.provider = "sarvam"
+        self.provider = (os.getenv("TTS_PROVIDER") or getattr(config, "TTS_PROVIDER", "sarvam")).strip().lower()
         self._loaded = False
         self._client = None
+        self._sarvam_quota_exhausted = False
+        self._groq_tts_unavailable = False
 
     def _get_api_model(self) -> str:
         """Ensure valid Sarvam API model string."""
@@ -91,16 +94,30 @@ class TTSEngine:
     # ─── Lifecycle ──────────────────────────────────────────────────
 
     def load(self):
-        """Validate Sarvam API key and initialize Sarvam Bulbul v4 client."""
+        """Initialize configured TTS provider (Groq / Sarvam / gTTS / Edge-TTS fallback)."""
+        tts_provider = (os.getenv("TTS_PROVIDER") or getattr(config, "TTS_PROVIDER", "sarvam")).strip().lower()
         api_model = self._get_api_model()
         resolved_spk = self._resolve_speaker(self.speaker, "en-IN")
-        if getattr(config, "HAS_SARVAM_KEY", False):
+        groq_key = (os.getenv("GROQ_API_KEY") or getattr(config, "GROQ_API_KEY", "")).strip()
+
+        if tts_provider == "groq" and groq_key:
+            self.provider = "groq"
+            tts_model = os.getenv("GROQ_TTS_MODEL") or getattr(config, "GROQ_TTS_MODEL", "canopylabs/orpheus-v1-english")
+            print(f"[TTS] Groq TTS initialized ({tts_model} for EN, multilingual gTTS for HI/GU/MR)")
+        elif tts_provider == "sarvam" and getattr(config, "HAS_SARVAM_KEY", False):
+            self._get_client()
+            self.provider = "sarvam"
+            print(f"[TTS] Sarvam Bulbul v4 initialized successfully — model: {api_model}, speaker: {self.speaker} (v4 persona: {resolved_spk})")
+        elif tts_provider in ("gtts", "edge-tts"):
+            self.provider = tts_provider
+            print(f"[TTS] Using {tts_provider} for multilingual TTS.")
+        elif getattr(config, "HAS_SARVAM_KEY", False):
             self._get_client()
             self.provider = "sarvam"
             print(f"[TTS] Sarvam Bulbul v4 initialized successfully — model: {api_model}, speaker: {self.speaker} (v4 persona: {resolved_spk})")
         else:
-            self.provider = "edge-tts"
-            print(f"[TTS] SARVAM_API_KEY not set. Using Edge-TTS / offline fallback for TTS.")
+            self.provider = "gtts"
+            print(f"[TTS] Cloud TTS key not set. Using gTTS / offline fallback for TTS.")
         self._loaded = True
 
     def unload(self):
@@ -130,6 +147,8 @@ class TTSEngine:
                 tmp_path = tmp.name
 
             py_engine = pyttsx3.init()
+            speed = float(os.getenv("TTS_SPEED", getattr(config, "TTS_SPEED", 1.25)))
+            py_engine.setProperty("rate", int(175 * speed))
             py_engine.save_to_file(text.strip(), tmp_path)
             py_engine.runAndWait()
 
@@ -204,20 +223,187 @@ class TTSEngine:
             print(f"[TTS] Edge-TTS fallback also failed: {edge_error}")
             return self._synthesize_offline_fallback(text, language)
 
+    def _apply_speed_and_trim(self, audio: np.ndarray, sample_rate: int, speed: Optional[float] = None) -> np.ndarray:
+        """Trim excess dead air and apply pitch-preserving speech speed-up via PyAV atempo."""
+        if audio is None or len(audio) == 0:
+            return audio
+
+        audio = np.asarray(audio, dtype=np.float32).flatten()
+
+        # Trim leading/trailing silence while keeping 25ms natural padding
+        non_silent = np.where(np.abs(audio) > 0.004)[0]
+        if len(non_silent) > 0:
+            pad = int(sample_rate * 0.025)
+            start = max(0, int(non_silent[0]) - pad)
+            end = min(len(audio), int(non_silent[-1]) + pad)
+            audio = audio[start:end]
+
+        target_speed = speed if speed is not None else float(os.getenv("TTS_SPEED", getattr(config, "TTS_SPEED", 1.25)))
+        if abs(target_speed - 1.0) <= 0.02 or len(audio) < int(sample_rate * 0.1):
+            return audio
+
+        clamped_speed = max(0.5, min(2.0, float(target_speed)))
+        try:
+            import av
+            graph = av.filter.Graph()
+            src = graph.add_abuffer(format="flt", sample_rate=int(sample_rate), layout="mono")
+            flt = graph.add("atempo", f"{clamped_speed:.3f}")
+            sink = graph.add("abuffersink")
+            src.link_to(flt)
+            flt.link_to(sink)
+            graph.configure()
+
+            frame = av.AudioFrame.from_ndarray(audio.reshape(1, -1), format="flt", layout="mono")
+            frame.sample_rate = int(sample_rate)
+            src.push(frame)
+            src.push(None)
+
+            chunks = []
+            while True:
+                try:
+                    out_frame = sink.pull()
+                    chunks.append(out_frame.to_ndarray().flatten())
+                except Exception:
+                    break
+
+            if chunks:
+                return np.concatenate(chunks).astype(np.float32)
+        except Exception as speed_err:
+            print(f"[TTS] Speed adjustment notice ({speed_err}), returning original tempo.")
+
+        return audio
+
+    def _synthesize_gtts_fallback(self, text: str, language: str = None) -> Optional[np.ndarray]:
+        """Multilingual TTS via gTTS (supports EN, HI, GU, MR without API credits)."""
+        try:
+            from gtts import gTTS
+            import tempfile
+            import soundfile as sf
+
+            lang_code = self._lang_code(language, text=text)
+            short_lang = lang_code.split("-")[0] if "-" in lang_code else "en"
+            if short_lang not in ("en", "hi", "gu", "mr"):
+                short_lang = "en"
+
+            with tempfile.NamedTemporaryFile(suffix=".mp3", delete=False) as tmp:
+                tmp_path = tmp.name
+
+            try:
+                tts_kwargs = {"text": text.strip(), "lang": short_lang}
+                if short_lang == "en":
+                    tts_kwargs["tld"] = "co.in"
+                gTTS(**tts_kwargs).save(tmp_path)
+                audio, sr = sf.read(tmp_path, dtype="float32")
+            finally:
+                try:
+                    os.unlink(tmp_path)
+                except OSError:
+                    pass
+
+            if audio.ndim > 1:
+                audio = audio.mean(axis=1)
+
+            if sr != config.TTS_SAMPLE_RATE:
+                import torchaudio
+                import torch
+                audio_tensor = torch.from_numpy(audio).unsqueeze(0)
+                resampler = torchaudio.transforms.Resample(sr, config.TTS_SAMPLE_RATE)
+                audio = resampler(audio_tensor).squeeze(0).numpy()
+
+            audio = self._apply_speed_and_trim(audio, config.TTS_SAMPLE_RATE)
+            print(f"[TTS] gTTS ({short_lang}) {len(text)} chars -> {len(audio)/config.TTS_SAMPLE_RATE:.1f}s audio")
+            return audio
+        except Exception as gtts_err:
+            print(f"[TTS] gTTS fallback failed ({gtts_err}), trying Edge-TTS/offline...")
+            return None
+
+    def _synthesize_multilingual_fallback(self, text: str, language: str = None) -> np.ndarray:
+        """Resilient multilingual fallback: gTTS (EN/HI/GU/MR) -> Edge-TTS -> pyttsx3."""
+        gtts_audio = self._synthesize_gtts_fallback(text, language)
+        if gtts_audio is not None and len(gtts_audio) > 0:
+            return gtts_audio
+        return self._synthesize_edge_tts_fallback(text, language)
+
+    def _synthesize_groq_tts(self, text: str, language: str = None) -> Optional[np.ndarray]:
+        """Synthesize English speech using Groq's OpenAI-compatible TTS endpoint."""
+        if self._groq_tts_unavailable:
+            return None
+        api_key = (os.getenv("GROQ_API_KEY") or getattr(config, "GROQ_API_KEY", "")).strip()
+        if not api_key or api_key.lower() in ("your_groq_api_key_here", "your_api_key_here", "none", "null"):
+            return None
+        try:
+            import io
+            import requests
+            import soundfile as sf
+
+            base_url = (os.getenv("GROQ_BASE_URL") or getattr(config, "GROQ_BASE_URL", "https://api.groq.com/openai/v1")).rstrip("/")
+            tts_model = os.getenv("GROQ_TTS_MODEL") or getattr(config, "GROQ_TTS_MODEL", "canopylabs/orpheus-v1-english")
+            tts_voice = os.getenv("GROQ_TTS_VOICE") or getattr(config, "GROQ_TTS_VOICE", "autumn")
+            res = requests.post(
+                f"{base_url}/audio/speech",
+                headers={"Authorization": f"Bearer {api_key}"},
+                json={
+                    "model": tts_model,
+                    "input": text.strip(),
+                    "voice": tts_voice,
+                    "response_format": "wav",
+                },
+                timeout=15.0,
+            )
+            if res.status_code == 400 and "model_terms_required" in res.text:
+                self._groq_tts_unavailable = True
+                print(
+                    f"[TTS] Groq TTS model '{tts_model}' requires one-time terms acceptance at "
+                    "https://console.groq.com/playground?model=canopylabs%2Forpheus-v1-english — using multilingual fallback."
+                )
+                return None
+            res.raise_for_status()
+            audio, sr = sf.read(io.BytesIO(res.content), dtype="float32")
+            if audio.ndim > 1:
+                audio = audio.mean(axis=1)
+            if sr != config.TTS_SAMPLE_RATE:
+                import torchaudio
+                import torch
+                audio_tensor = torch.from_numpy(audio).unsqueeze(0)
+                resampler = torchaudio.transforms.Resample(sr, config.TTS_SAMPLE_RATE)
+                audio = resampler(audio_tensor).squeeze(0).numpy()
+            return audio
+        except Exception as exc:
+            print(f"[TTS] Groq TTS notice ({exc}), falling back...")
+            return None
+
     # ─── Single-shot synthesis ──────────────────────────────────────
 
     def synthesize(self, text: str, language: str = None) -> np.ndarray:
-        """Synthesize full text using Sarvam Bulbul v4 API with Edge-TTS / offline fallback."""
+        """Synthesize full text using configured TTS provider (Groq / Sarvam / gTTS / Edge-TTS fallback)."""
         if not text or not text.strip():
             return np.array([], dtype=np.float32)
 
         lang_code = self._lang_code(language, text=text)
+        tts_provider = (os.getenv("TTS_PROVIDER") or getattr(config, "TTS_PROVIDER", "sarvam")).strip().lower()
         api_model = self._get_api_model()
         api_speaker = self._resolve_speaker(self.speaker, lang_code)
         t0 = time.time()
 
-        # Try Sarvam API if key is available
-        if getattr(config, "HAS_SARVAM_KEY", False):
+        if tts_provider == "groq":
+            if lang_code == "en-IN":
+                groq_audio = self._synthesize_groq_tts(text, language)
+                if groq_audio is not None and len(groq_audio) > 0:
+                    elapsed = time.time() - t0
+                    duration = len(groq_audio) / config.TTS_SAMPLE_RATE
+                    print(f"[TTS] Groq Orpheus {len(text)} chars -> {duration:.1f}s audio in {elapsed:.2f}s")
+                    return groq_audio
+            # Groq only provides English/Arabic TTS; use free multilingual TTS for HI/GU/MR or EN fallback
+            return self._synthesize_multilingual_fallback(text, language)
+
+        if tts_provider == "gtts":
+            return self._synthesize_multilingual_fallback(text, language)
+
+        if tts_provider == "edge-tts":
+            return self._synthesize_edge_tts_fallback(text, language)
+
+        # Try Sarvam API if key is available and quota is not exhausted
+        if getattr(config, "HAS_SARVAM_KEY", False) and not self._sarvam_quota_exhausted:
             try:
                 client = self._get_client()
                 response = client.text_to_speech.convert(
@@ -233,6 +419,16 @@ class TTSEngine:
                 print(f"[TTS] Sarvam Bulbul v4 {len(text)} chars -> {duration:.1f}s audio in {elapsed:.2f}s [{lang_code}/{api_speaker}]")
                 return audio
             except Exception as e:
+                err_str = str(e)
+                if "402" in err_str or "insufficient_quota_error" in err_str or "No credits available" in err_str:
+                    self._sarvam_quota_exhausted = True
+                    print("[TTS] Sarvam credits exhausted (402). Switching to Groq / multilingual fallback for this session.")
+                    if lang_code == "en-IN":
+                        groq_audio = self._synthesize_groq_tts(text, language)
+                        if groq_audio is not None and len(groq_audio) > 0:
+                            return groq_audio
+                    return self._synthesize_multilingual_fallback(text, language)
+
                 # Try direct Sarvam REST endpoint
                 print(f"[TTS] Sarvam SDK call failed ({e}). Trying Sarvam direct REST API (model: {api_model}, speaker: {api_speaker})...")
                 try:
@@ -255,6 +451,10 @@ class TTSEngine:
                         headers=headers,
                         timeout=15.0,
                     )
+                    if res.status_code == 402:
+                        self._sarvam_quota_exhausted = True
+                        print("[TTS] Sarvam REST returned 402 (no credits). Switching to Groq / multilingual fallback.")
+                        return self._synthesize_multilingual_fallback(text, language)
                     res.raise_for_status()
                     data = res.json()
                     audio = self._b64_to_numpy(data["audios"][0])
@@ -263,11 +463,14 @@ class TTSEngine:
                     print(f"[TTS] Sarvam REST Bulbul v4 {len(text)} chars -> {duration:.1f}s audio in {elapsed:.2f}s [{lang_code}/{api_speaker}]")
                     return audio
                 except Exception as rest_error:
-                    print(f"[TTS] Sarvam REST API also failed ({rest_error}). Falling back to Edge-TTS...")
-                    return self._synthesize_edge_tts_fallback(text, language)
+                    print(f"[TTS] Sarvam REST API also failed ({rest_error}). Falling back to multilingual TTS...")
+                    return self._synthesize_multilingual_fallback(text, language)
         else:
-            print(f"[TTS] SARVAM_API_KEY not set. Using Edge-TTS fallback...")
-            return self._synthesize_edge_tts_fallback(text, language)
+            if lang_code == "en-IN":
+                groq_audio = self._synthesize_groq_tts(text, language)
+                if groq_audio is not None and len(groq_audio) > 0:
+                    return groq_audio
+            return self._synthesize_multilingual_fallback(text, language)
 
     def synthesize_sentence(self, text: str, language: str = None) -> np.ndarray | None:
         """Synthesize a single sentence using Sarvam Bulbul v4. Returns None on empty input."""
