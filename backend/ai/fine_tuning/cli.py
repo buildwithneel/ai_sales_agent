@@ -15,6 +15,7 @@ from __future__ import annotations
 import argparse
 import json
 import sys
+import time
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
@@ -155,16 +156,124 @@ class FineTuningPipelineCLI:
         self,
         split: DatasetSplit,
         dataset_fingerprint: str,
-        mock_mode: bool = True,
+        mock_mode: bool = False,
         epochs: int = 3,
+        base_model: Optional[str] = None,
+        use_groq_api: bool = True,
+        upload_to_groq: bool = False,
+        provider: Optional[Any] = None,
     ) -> Dict[str, Any]:
-        """Execute adapter training."""
-        config = get_default_training_config(mock_mode=mock_mode)
-        config.epochs = epochs
+        """Execute Groq LoRA adapter training."""
+        cfg = get_default_training_config(
+            output_dir=str(self.adapter_manager.adapters_dir),
+            mock_mode=mock_mode,
+            base_model=base_model,
+            use_groq_api=use_groq_api,
+            upload_to_groq=upload_to_groq,
+        )
+        cfg.epochs = epochs
         trainer = FineTuningTrainer(
-            config=config,
+            config=cfg,
             checkpoint_manager=self.checkpoint_manager,
             adapter_manager=self.adapter_manager,
+            provider=provider,
         )
         adapter_meta = trainer.train(split, dataset_fingerprint)
         return adapter_meta.model_dump()
+
+    def run_evaluation(
+        self,
+        cases: Optional[List[Any]] = None,
+        adapter_id: Optional[str] = None,
+        adapter_path: Optional[str] = None,
+        base_provider: Optional[Any] = None,
+        adapter_provider: Optional[Any] = None,
+        output_dir: str = "evaluation_reports",
+        auto_promote: bool = False,
+        save_report_files: bool = True,
+    ) -> Dict[str, Any]:
+        """
+        Execute AI-12 Model Evaluation on Groq Cloud API (base vs LoRA adapter),
+        persist evaluation metrics into AdapterManager, and optionally evaluate promotion.
+        """
+        from evaluation.config import EvaluationConfig
+        from evaluation.datasets import compute_eval_dataset_fingerprint, get_golden_benchmark
+        from evaluation.metrics import calculate_task_summaries
+        from evaluation.reporting import evaluate_production_readiness, save_reports
+        from evaluation.runners import EvaluationRunner
+
+        eval_cases = cases or get_golden_benchmark()
+        dataset_fp = compute_eval_dataset_fingerprint(eval_cases)
+        eval_cfg = EvaluationConfig(output_dir=output_dir)
+
+        resolved_adapter_path = adapter_path
+        if adapter_id and not resolved_adapter_path:
+            adapter_meta = self.adapter_manager.get_adapter(adapter_id)
+            if not adapter_meta:
+                raise ValueError(f"Adapter '{adapter_id}' not found.")
+            resolved_adapter_path = adapter_meta.adapter_path
+
+        base_runner = EvaluationRunner(provider=base_provider, use_groq=True)
+        base_results = base_runner.run_all_sync(eval_cases)
+
+        adapter_results = None
+        if resolved_adapter_path or adapter_provider is not None:
+            ad_runner = EvaluationRunner(
+                provider=adapter_provider,
+                adapter_path=resolved_adapter_path,
+                use_groq=True,
+            )
+            adapter_results = ad_runner.run_all_sync(eval_cases)
+
+        run_id = f"eval_groq_{int(time.time())}"
+        report = evaluate_production_readiness(
+            results=base_results,
+            config=eval_cfg,
+            run_id=run_id,
+            model_name=eval_cfg.model_name,
+            dataset_fingerprint=dataset_fp,
+            adapter_results=adapter_results,
+        )
+
+        report_paths: Dict[str, str] = {}
+        if save_report_files:
+            json_path, md_path = save_reports(report, output_dir=output_dir)
+            report_paths = {"json": str(json_path), "markdown": str(md_path)}
+
+        if adapter_id and adapter_results is not None:
+            ad_passed = sum(1 for r in adapter_results if r.passed)
+            ad_pass_rate = round(ad_passed / max(1, len(adapter_results)), 4)
+            ad_summaries = calculate_task_summaries(adapter_results)
+            avg_schema = round(
+                sum(t.schema_valid_rate for t in ad_summaries.values()) / max(1, len(ad_summaries)),
+                4,
+            )
+            base_pass_rate = round(
+                sum(1 for r in base_results if r.passed) / max(1, len(base_results)),
+                4,
+            )
+            baseline_rec = self.baseline_tracker.record_baseline(
+                task="all_platform_tasks",
+                metric_name="pass_rate",
+                metric_value=base_pass_rate,
+                dataset_version="eval_v1",
+                model_name=eval_cfg.model_name,
+            )
+            self.adapter_manager.record_evaluation(
+                adapter_id=adapter_id,
+                evaluation_metrics={"pass_rate": ad_pass_rate, "schema_valid_rate": avg_schema},
+                baseline=baseline_rec,
+            )
+            if auto_promote and report.promotion_recommendation.value == "PROMOTE":
+                self.adapter_manager.promote_adapter(
+                    adapter_id=adapter_id,
+                    promoted_by="groq_eval_gate",
+                    baseline=baseline_rec,
+                    target_metric="pass_rate",
+                    min_improvement_delta=0.0,
+                )
+
+        return {
+            "report": report.model_dump(),
+            "report_paths": report_paths,
+        }

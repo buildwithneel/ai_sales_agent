@@ -38,6 +38,34 @@ class TTSEngine:
         self._client = None
         self._sarvam_quota_exhausted = False
         self._groq_tts_unavailable = False
+        self._groq_rotator = None
+        self._groq_rotator_source = None
+
+    @staticmethod
+    def _get_groq_keys() -> list[str]:
+        from ai.core.key_rotator import parse_api_keys
+
+        env_keys = parse_api_keys(
+            env_var_names=("GROQ_API_KEYS", "GROQ_API_KEY"),
+            numbered_prefixes=("GROQ_API_KEY_",),
+        )
+        if env_keys:
+            return env_keys
+        cfg_keys = list(getattr(config, "GROQ_API_KEYS", []) or [])
+        if cfg_keys:
+            return cfg_keys
+        single = getattr(config, "GROQ_API_KEY", "")
+        return parse_api_keys(explicit_keys=single)
+
+    def _get_groq_rotator(self):
+        from ai.core.key_rotator import APIKeyRotator
+
+        keys = self._get_groq_keys()
+        key_tuple = tuple(keys)
+        if self._groq_rotator is None or self._groq_rotator_source != key_tuple:
+            self._groq_rotator = APIKeyRotator(keys)
+            self._groq_rotator_source = key_tuple
+        return self._groq_rotator
 
     def _get_api_model(self) -> str:
         """Ensure valid Sarvam API model string."""
@@ -98,12 +126,12 @@ class TTSEngine:
         tts_provider = (os.getenv("TTS_PROVIDER") or getattr(config, "TTS_PROVIDER", "sarvam")).strip().lower()
         api_model = self._get_api_model()
         resolved_spk = self._resolve_speaker(self.speaker, "en-IN")
-        groq_key = (os.getenv("GROQ_API_KEY") or getattr(config, "GROQ_API_KEY", "")).strip()
+        groq_keys = self._get_groq_keys()
 
-        if tts_provider == "groq" and groq_key:
+        if tts_provider == "groq" and groq_keys:
             self.provider = "groq"
             tts_model = os.getenv("GROQ_TTS_MODEL") or getattr(config, "GROQ_TTS_MODEL", "canopylabs/orpheus-v1-english")
-            print(f"[TTS] Groq TTS initialized ({tts_model} for EN, multilingual gTTS for HI/GU/MR)")
+            print(f"[TTS] Groq TTS initialized ({tts_model} for EN [{len(groq_keys)} key(s)], multilingual gTTS for HI/GU/MR)")
         elif tts_provider == "sarvam" and getattr(config, "HAS_SARVAM_KEY", False):
             self._get_client()
             self.provider = "sarvam"
@@ -325,52 +353,76 @@ class TTSEngine:
         return self._synthesize_edge_tts_fallback(text, language)
 
     def _synthesize_groq_tts(self, text: str, language: str = None) -> Optional[np.ndarray]:
-        """Synthesize English speech using Groq's OpenAI-compatible TTS endpoint."""
+        """Synthesize English speech using Groq's OpenAI-compatible TTS endpoint with key rotation."""
         if self._groq_tts_unavailable:
             return None
-        api_key = (os.getenv("GROQ_API_KEY") or getattr(config, "GROQ_API_KEY", "")).strip()
-        if not api_key or api_key.lower() in ("your_groq_api_key_here", "your_api_key_here", "none", "null"):
+        rotator = self._get_groq_rotator()
+        if not rotator.has_keys:
             return None
-        try:
-            import io
-            import requests
-            import soundfile as sf
 
-            base_url = (os.getenv("GROQ_BASE_URL") or getattr(config, "GROQ_BASE_URL", "https://api.groq.com/openai/v1")).rstrip("/")
-            tts_model = os.getenv("GROQ_TTS_MODEL") or getattr(config, "GROQ_TTS_MODEL", "canopylabs/orpheus-v1-english")
-            tts_voice = os.getenv("GROQ_TTS_VOICE") or getattr(config, "GROQ_TTS_VOICE", "autumn")
-            res = requests.post(
-                f"{base_url}/audio/speech",
-                headers={"Authorization": f"Bearer {api_key}"},
-                json={
-                    "model": tts_model,
-                    "input": text.strip(),
-                    "voice": tts_voice,
-                    "response_format": "wav",
-                },
-                timeout=15.0,
-            )
-            if res.status_code == 400 and "model_terms_required" in res.text:
-                self._groq_tts_unavailable = True
-                print(
-                    f"[TTS] Groq TTS model '{tts_model}' requires one-time terms acceptance at "
-                    "https://console.groq.com/playground?model=canopylabs%2Forpheus-v1-english — using multilingual fallback."
+        import io
+        import requests
+        import soundfile as sf
+
+        base_url = (os.getenv("GROQ_BASE_URL") or getattr(config, "GROQ_BASE_URL", "https://api.groq.com/openai/v1")).rstrip("/")
+        tts_model = os.getenv("GROQ_TTS_MODEL") or getattr(config, "GROQ_TTS_MODEL", "canopylabs/orpheus-v1-english")
+        tts_voice = os.getenv("GROQ_TTS_VOICE") or getattr(config, "GROQ_TTS_VOICE", "autumn")
+
+        last_err = None
+        for api_key in rotator.iter_keys():
+            try:
+                res = requests.post(
+                    f"{base_url}/audio/speech",
+                    headers={"Authorization": f"Bearer {api_key}"},
+                    json={
+                        "model": tts_model,
+                        "input": text.strip(),
+                        "voice": tts_voice,
+                        "response_format": "wav",
+                    },
+                    timeout=15.0,
                 )
-                return None
-            res.raise_for_status()
-            audio, sr = sf.read(io.BytesIO(res.content), dtype="float32")
-            if audio.ndim > 1:
-                audio = audio.mean(axis=1)
-            if sr != config.TTS_SAMPLE_RATE:
-                import torchaudio
-                import torch
-                audio_tensor = torch.from_numpy(audio).unsqueeze(0)
-                resampler = torchaudio.transforms.Resample(sr, config.TTS_SAMPLE_RATE)
-                audio = resampler(audio_tensor).squeeze(0).numpy()
-            return audio
-        except Exception as exc:
-            print(f"[TTS] Groq TTS notice ({exc}), falling back...")
-            return None
+                if res.status_code == 400 and "model_terms_required" in res.text:
+                    self._groq_tts_unavailable = True
+                    print(
+                        f"[TTS] Groq TTS model '{tts_model}' requires one-time terms acceptance at "
+                        "https://console.groq.com/playground?model=canopylabs%2Forpheus-v1-english — using multilingual fallback."
+                    )
+                    return None
+                if res.status_code == 429:
+                    rotator.mark_rate_limited(api_key)
+                    last_err = RuntimeError("429 rate limit on Groq TTS key")
+                    continue
+                if res.status_code in (401, 403):
+                    rotator.mark_invalid(api_key)
+                    last_err = RuntimeError(f"{res.status_code} auth error on Groq TTS key")
+                    continue
+                res.raise_for_status()
+                audio, sr = sf.read(io.BytesIO(res.content), dtype="float32")
+                if audio.ndim > 1:
+                    audio = audio.mean(axis=1)
+                if sr != config.TTS_SAMPLE_RATE:
+                    import torchaudio
+                    import torch
+                    audio_tensor = torch.from_numpy(audio).unsqueeze(0)
+                    resampler = torchaudio.transforms.Resample(sr, config.TTS_SAMPLE_RATE)
+                    audio = resampler(audio_tensor).squeeze(0).numpy()
+                return audio
+            except Exception as exc:
+                last_err = exc
+                err_str = str(exc).lower()
+                if "429" in err_str:
+                    rotator.mark_rate_limited(api_key)
+                    continue
+                if "401" in err_str or "403" in err_str:
+                    rotator.mark_invalid(api_key)
+                    continue
+                if any(code in err_str for code in ("500", "502", "503", "504", "timeout")):
+                    continue
+                break
+
+        print(f"[TTS] Groq TTS notice ({last_err}), falling back...")
+        return None
 
     # ─── Single-shot synthesis ──────────────────────────────────────
 

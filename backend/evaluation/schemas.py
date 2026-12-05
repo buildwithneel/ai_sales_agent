@@ -16,6 +16,9 @@ from pydantic import BaseModel, Field
 
 # ─── Enums ───────────────────────────────────────────────────────────
 
+from ai.fine_tuning.schemas import get_canonical_base_model
+
+
 class FailureCategory(str, Enum):
     """Granular categorization of evaluation failures."""
     SCHEMA_FAILURE = "SCHEMA_FAILURE"
@@ -141,7 +144,7 @@ class ProductionReadinessReport(BaseModel):
     """Comprehensive system-wide evaluation report."""
     run_id: str
     timestamp: float = Field(default_factory=time.time)
-    model_name: str = "gemma3:4b"
+    model_name: str = Field(default_factory=get_canonical_base_model)
     adapter_name: Optional[str] = None
     dataset_fingerprint: str
     overall_status: ReadinessStatus

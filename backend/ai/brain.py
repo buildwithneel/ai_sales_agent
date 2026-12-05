@@ -124,6 +124,7 @@ class AIBrain:
         self.memory = ConversationMemory()
         self._client = None
         self._groq_provider = None
+        self._claude_provider = None
         self._param_engine = None
         self._model_warmed = False
 
@@ -136,6 +137,39 @@ class AIBrain:
             from ai.core.providers.groq import GroqProvider
             self._groq_provider = GroqProvider()
         return self._groq_provider
+
+    def _get_claude_provider(self):
+        """Lazy-load ClaudeProvider (multi-key Anthropic rotation)."""
+        if self._claude_provider is None:
+            from ai.core.providers.claude import ClaudeProvider
+            self._claude_provider = ClaudeProvider()
+        return self._claude_provider
+
+    @staticmethod
+    def _has_claude_keys() -> bool:
+        from ai.core.key_rotator import parse_api_keys
+
+        if getattr(config, "HAS_CLAUDE_KEY", False):
+            return True
+        return bool(
+            parse_api_keys(
+                env_var_names=("CLAUDE_API_KEYS", "ANTHROPIC_API_KEYS", "CLAUDE_API_KEY", "ANTHROPIC_API_KEY"),
+                numbered_prefixes=("CLAUDE_API_KEY_", "ANTHROPIC_API_KEY_"),
+            )
+        )
+
+    @staticmethod
+    def _has_groq_keys() -> bool:
+        from ai.core.key_rotator import parse_api_keys
+
+        if getattr(config, "HAS_GROQ_KEY", False):
+            return True
+        return bool(
+            parse_api_keys(
+                env_var_names=("GROQ_API_KEYS", "GROQ_API_KEY"),
+                numbered_prefixes=("GROQ_API_KEY_",),
+            )
+        )
 
     def _get_client(self):
         """Lazy-load Ollama client."""
@@ -186,7 +220,7 @@ class AIBrain:
             return
         provider = (os.getenv("LLM_PROVIDER") or getattr(config, "LLM_PROVIDER", "groq")).strip().lower()
         if provider == "groq":
-            if getattr(config, "HAS_GROQ_KEY", False) or os.getenv("GROQ_API_KEY", "").strip():
+            if self._has_groq_keys():
                 try:
                     model_name = os.getenv("GROQ_MODEL") or getattr(config, "GROQ_MODEL", "openai/gpt-oss-120b")
                     print(f"[AI] Warming up Groq Cloud ({model_name})...")
@@ -199,6 +233,20 @@ class AIBrain:
                     self._model_warmed = True
             else:
                 print("[AI] GROQ_API_KEY not set — AIBrain will use personalized fallback responses until key is configured.")
+        elif provider in ("claude", "anthropic"):
+            if self._has_claude_keys():
+                try:
+                    model_name = os.getenv("CLAUDE_MODEL") or getattr(config, "CLAUDE_MODEL", "claude-sonnet-4-20250514")
+                    print(f"[AI] Warming up Anthropic Claude ({model_name})...")
+                    t0 = time.time()
+                    self._get_claude_provider().generate(prompt="ping", max_tokens=1)
+                    self._model_warmed = True
+                    print(f"[AI] Anthropic Claude warmed up in {time.time() - t0:.1f}s")
+                except Exception as e:
+                    print(f"[AI] Claude warm-up notice ({e}). Client ready for interactive calls.")
+                    self._model_warmed = True
+            else:
+                print("[AI] CLAUDE_API_KEY not set — falling back if needed.")
         elif provider == "sarvam" and getattr(config, "HAS_SARVAM_KEY", False):
             try:
                 model_name = getattr(config, "SARVAM_LLM_MODEL", "sarvam-105b")
@@ -325,9 +373,29 @@ class AIBrain:
                     print(f"[AI] Dynamically generated Groq pitch ({language}): {cleaned}")
                     return cleaned
             except Exception as e:
-                print(f"[AI] Groq dynamic pitch generation notice ({e}), falling back to local Ollama...")
+                if self._has_claude_keys():
+                    print(f"[AI] Groq dynamic pitch generation notice ({e}), falling back to Claude...")
+                    provider = "claude"
+                else:
+                    print(f"[AI] Groq dynamic pitch generation notice ({e}), falling back to local Ollama...")
+                    provider = "ollama"
+
+        if provider in ("claude", "anthropic"):
+            try:
+                raw = self._get_claude_provider().generate(
+                    prompt=prompt,
+                    temperature=0.6,
+                    max_tokens=200,
+                )
+                cleaned = self._clean_pitch_text(raw)
+                if cleaned and len(cleaned) > 15:
+                    print(f"[AI] Dynamically generated Claude pitch ({language}): {cleaned}")
+                    return cleaned
+            except Exception as e:
+                print(f"[AI] Claude dynamic pitch generation notice ({e}), falling back to local Ollama...")
                 provider = "ollama"
-        elif provider == "sarvam" and getattr(config, "HAS_SARVAM_KEY", False):
+
+        if provider == "sarvam" and getattr(config, "HAS_SARVAM_KEY", False):
             try:
                 from ai.core.providers.sarvam import SarvamProvider
                 raw = SarvamProvider().generate(
@@ -479,7 +547,32 @@ class AIBrain:
                         yield token
                 return
             except Exception as e:
-                print(f"[AI] Groq streaming notice ({e})." + (" Falling back to local Ollama..." if not yielded_any else ""))
+                if yielded_any:
+                    print(f"[AI] Groq streaming notice ({e}).")
+                    return
+                if self._has_claude_keys():
+                    print(f"[AI] Groq streaming notice ({e}). Falling back to Anthropic Claude...")
+                    provider = "claude"
+                else:
+                    print(f"[AI] Groq streaming notice ({e}). Falling back to local Ollama...")
+                    provider = "ollama"
+
+        if provider in ("claude", "anthropic"):
+            yielded_any = False
+            try:
+                claude_max_tokens = max(256, getattr(config, "MAX_RESPONSE_TOKENS", 150))
+                for token in self._get_claude_provider().generate_stream(
+                    prompt="",
+                    messages=messages,
+                    temperature=getattr(config, "CLAUDE_TEMPERATURE", 0.5),
+                    max_tokens=claude_max_tokens,
+                ):
+                    if token:
+                        yielded_any = True
+                        yield token
+                return
+            except Exception as e:
+                print(f"[AI] Claude streaming notice ({e})." + (" Falling back to local Ollama..." if not yielded_any else ""))
                 if yielded_any:
                     return
                 provider = "ollama"

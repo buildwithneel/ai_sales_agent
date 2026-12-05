@@ -1,8 +1,8 @@
 """
 Fine-Tuning Pipeline Module — AI-11.
 
-Provides local-only, versioned, validated, reproducible fine-tuning
-capabilities for the AI Sales Agent platform using canonical Gemma 3 4B.
+Provides Groq-backed, versioned, validated, reproducible LoRA fine-tuning
+and domain adaptation capabilities using the canonical Groq Cloud model (openai/gpt-oss-120b).
 """
 
 from ai.fine_tuning.schemas import (

@@ -14,7 +14,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional
 from pydantic import BaseModel, Field
 
-from ai.fine_tuning.schemas import BaselineRecord
+from ai.fine_tuning.schemas import BaselineRecord, get_canonical_base_model
 
 
 VALID_FINE_TUNING_EVIDENCE_CATEGORIES = {
@@ -53,7 +53,7 @@ class FineTuningDecisionGate:
                     "No failure evidence provided. Fine-tuning should not be executed "
                     "without demonstrated limitations in prompting or in-context learning."
                 ],
-                recommended_action="Continue with standard Gemma 3 4B prompting and prompt engineering.",
+                recommended_action=f"Continue with canonical Groq ({get_canonical_base_model()}) prompting and prompt engineering.",
                 evidence_provided=[],
             )
 
@@ -87,7 +87,7 @@ class FineTuningDecisionGate:
 
 class BaselineTracker:
     """
-    Records and verifies performance baselines on the canonical base model (gemma3:4b)
+    Records and verifies performance baselines on the canonical Groq base model
     prior to adapter training.
     """
 
@@ -102,11 +102,12 @@ class BaselineTracker:
         metric_value: float,
         dataset_version: str,
         configuration: Optional[Dict[str, Any]] = None,
-        model_name: str = "gemma3:4b",
+        model_name: Optional[str] = None,
     ) -> BaselineRecord:
-        """Record a baseline benchmark metric on the base model."""
+        """Record a baseline benchmark metric on the canonical Groq base model."""
+        resolved_model = model_name or get_canonical_base_model()
         record = BaselineRecord(
-            model_name=model_name,
+            model_name=resolved_model,
             dataset_version=dataset_version,
             task=task,
             metric_name=metric_name,
@@ -115,7 +116,7 @@ class BaselineTracker:
         )
 
         existing = self.load_baselines()
-        key = f"{model_name}|{task}|{metric_name}|{dataset_version}"
+        key = f"{resolved_model}|{task}|{metric_name}|{dataset_version}"
         existing[key] = record.model_dump()
 
         with open(self.storage_path, "w", encoding="utf-8") as f:
@@ -128,11 +129,12 @@ class BaselineTracker:
         task: str,
         metric_name: str,
         dataset_version: str,
-        model_name: str = "gemma3:4b"
+        model_name: Optional[str] = None
     ) -> Optional[BaselineRecord]:
         """Retrieve recorded baseline metric if available."""
+        resolved_model = model_name or get_canonical_base_model()
         existing = self.load_baselines()
-        key = f"{model_name}|{task}|{metric_name}|{dataset_version}"
+        key = f"{resolved_model}|{task}|{metric_name}|{dataset_version}"
         if key in existing:
             return BaselineRecord(**existing[key])
         return None

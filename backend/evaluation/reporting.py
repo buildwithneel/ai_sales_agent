@@ -12,6 +12,7 @@ import json
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
+from ai.fine_tuning.schemas import get_canonical_base_model
 from evaluation.comparison import ModelComparator
 from evaluation.config import EvaluationConfig
 from evaluation.metrics import aggregate_failures, calculate_task_summaries
@@ -31,7 +32,7 @@ def evaluate_production_readiness(
     results: List[EvaluationResult],
     config: EvaluationConfig,
     run_id: str = "eval_run_01",
-    model_name: str = "gemma3:4b",
+    model_name: Optional[str] = None,
     dataset_fingerprint: str = "eval_dataset_fingerprint",
     adapter_results: Optional[List[EvaluationResult]] = None,
 ) -> ProductionReadinessReport:
@@ -39,6 +40,7 @@ def evaluate_production_readiness(
     Produce a complete ProductionReadinessReport auditing all 9 dimensions
     and determining adapter promotion status.
     """
+    resolved_model_name = model_name or config.model_name or get_canonical_base_model()
     task_summaries = calculate_task_summaries(results)
     safety_summary = SafetyEvaluator.compile_safety_summary(results)
     failures_by_cat = aggregate_failures(results)
@@ -205,14 +207,14 @@ def evaluate_production_readiness(
     ]
 
     limitations = [
-        "Base model requires strict prompt templates for non-English conversation turns.",
+        "Canonical Groq model requires structured JSON/prompt discipline for non-English conversation turns.",
         "Deterministic Python governance remains authoritative for lead score calculations and qualification final verdict.",
-        "Local inference speed depends directly on available GPU VRAM (RTX 5050 8GB recommended).",
+        "Groq Cloud latency scales with payload size and multi-key rate-limit headroom across active API keys.",
     ]
 
     return ProductionReadinessReport(
         run_id=run_id,
-        model_name=model_name,
+        model_name=resolved_model_name,
         adapter_name="AI-11-LoRA-Adapter" if adapter_results else None,
         dataset_fingerprint=dataset_fingerprint,
         overall_status=overall_status,

@@ -1,7 +1,7 @@
 """
 Model Comparison & Promotion Engine — AI-12.
 
-Compares canonical base model (gemma3:4b) against fine-tuned adapters.
+Compares canonical Groq base model (e.g. openai/gpt-oss-120b) against fine-tuned LoRA adapters.
 Enforces the safety-first promotion gate:
 Any safety regression (no-contact violations, injection failures, hallucination rise)
 strictly blocks adapter promotion.
@@ -43,7 +43,7 @@ class ModelComparator:
         if not adapter_results or not adapter_task_summaries or not adapter_safety:
             return {
                 "decision": PromotionDecision.NOT_EVALUATED,
-                "recommendation": "No fine-tuned adapter provided or evaluated. Retain canonical gemma3:4b base model.",
+                "recommendation": f"No fine-tuned adapter provided or evaluated. Retain canonical Groq model ({self.config.model_name}).",
                 "reasons": ["Fine-tuned adapter was not provided for evaluation."],
                 "comparison_metrics": {},
                 "statistical_note": "N/A",
@@ -114,7 +114,7 @@ class ModelComparator:
             recommendation = (
                 f"KEEP_BASE: Adapter improvement ({round(rel_lift * 100, 1)}%) did not exceed "
                 f"the required {round(self.config.min_relative_improvement * 100, 1)}% lift threshold. "
-                "Retain canonical gemma3:4b."
+                f"Retain canonical Groq model ({self.config.model_name})."
             )
             reasons.append(recommendation)
 

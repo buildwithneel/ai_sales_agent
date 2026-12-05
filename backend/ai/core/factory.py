@@ -9,6 +9,8 @@ import os
 from typing import Optional, Dict, Type, Any
 from ai.core.providers.base import BaseAIProvider
 from ai.core.providers.groq import GroqProvider
+from ai.core.providers.groq_adapter import GroqAdapterProvider
+from ai.core.providers.claude import ClaudeProvider
 from ai.core.providers.sarvam import SarvamProvider
 from ai.core.providers.ollama import OllamaProvider
 from ai.core.providers.mock import MockProvider
@@ -17,6 +19,9 @@ import config
 
 _PROVIDER_MAP: Dict[str, Type[BaseAIProvider]] = {
     "groq": GroqProvider,
+    "groq_lora": GroqAdapterProvider,
+    "claude": ClaudeProvider,
+    "anthropic": ClaudeProvider,
     "sarvam": SarvamProvider,
     "ollama": OllamaProvider,
     "mock": MockProvider,
@@ -36,7 +41,7 @@ def get_ai_provider(
     Factory function to retrieve an AI provider instance.
 
     Args:
-        provider_name: 'groq', 'ollama', 'sarvam', 'mock', 'local' (defaults to config.AI_PROVIDER or env AI_PROVIDER, standard 'groq')
+        provider_name: 'groq', 'groq_lora', 'claude', 'anthropic', 'ollama', 'sarvam', 'mock', 'local' (defaults to config.AI_PROVIDER or env AI_PROVIDER, standard 'groq')
         model: Optional model name override
         force_new: If True, creates a fresh instance instead of returning cached singleton
         **kwargs: Additional parameters passed to provider constructor

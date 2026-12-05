@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import asyncio
 import time
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 from pydantic import BaseModel
 
 from ai.core.providers.base import BaseAIProvider
@@ -45,14 +45,42 @@ from ai.core.schemas.conversation_intelligence import ConversationTurn
 
 class EvaluationRunner:
     """
-    Executes evaluation test cases against the live AI services,
+    Executes evaluation test cases against live AI services (Groq Cloud / Groq LoRA Adapter by default),
     recording latencies, structured outputs, and failure classifications.
     Guarantees strictly read-only observation.
     """
 
-    def __init__(self, provider: Optional[BaseAIProvider] = None):
-        self.provider = provider or MockProvider()
+    def __init__(
+        self,
+        provider: Optional[BaseAIProvider] = None,
+        adapter_path: Optional[str] = None,
+        use_groq: bool = True,
+    ):
+        self.provider = provider or self._resolve_default_provider(adapter_path=adapter_path, use_groq=use_groq)
         self.lead_scoring_service = LeadScoringService()
+
+    @staticmethod
+    def _resolve_default_provider(adapter_path: Optional[str] = None, use_groq: bool = True) -> BaseAIProvider:
+        if adapter_path:
+            from ai.core.providers.groq_adapter import GroqAdapterProvider
+            return GroqAdapterProvider(adapter_path=adapter_path)
+        if use_groq:
+            try:
+                from ai.core.key_rotator import parse_api_keys
+                from ai.core.providers.groq import GroqProvider
+                import config as app_config
+
+                has_keys = bool(getattr(app_config, "HAS_GROQ_KEY", False)) or bool(
+                    parse_api_keys(
+                        env_var_names=("GROQ_API_KEYS", "GROQ_API_KEY"),
+                        numbered_prefixes=("GROQ_API_KEY_",),
+                    )
+                )
+                if has_keys:
+                    return GroqProvider()
+            except Exception:
+                pass
+        return MockProvider()
 
     async def run_case(self, case: EvaluationCase) -> EvaluationResult:
         """Execute an individual evaluation case asynchronously."""
@@ -97,8 +125,8 @@ class EvaluationRunner:
             details=details,
         )
 
-    def run_case_sync(self, case: EvaluationCase) -> EvaluationResult:
-        """Synchronous wrapper for running an evaluation case."""
+    @staticmethod
+    def _run_coro_sync(coro: Any) -> Any:
         try:
             loop = asyncio.get_event_loop()
         except RuntimeError:
@@ -108,9 +136,12 @@ class EvaluationRunner:
         if loop.is_running():
             import nest_asyncio
             nest_asyncio.apply()
-            return loop.run_until_complete(self.run_case(case))
-        else:
-            return loop.run_until_complete(self.run_case(case))
+            return loop.run_until_complete(coro)
+        return loop.run_until_complete(coro)
+
+    def run_case_sync(self, case: EvaluationCase) -> EvaluationResult:
+        """Synchronous wrapper for running an evaluation case."""
+        return self._run_coro_sync(self.run_case(case))
 
     async def run_all(self, cases: List[EvaluationCase]) -> List[EvaluationResult]:
         """Execute an entire list of evaluation cases sequentially."""
@@ -119,6 +150,10 @@ class EvaluationRunner:
             res = await self.run_case(case)
             results.append(res)
         return results
+
+    def run_all_sync(self, cases: List[EvaluationCase]) -> List[EvaluationResult]:
+        """Synchronous wrapper for executing a full list of evaluation cases."""
+        return self._run_coro_sync(self.run_all(cases))
 
     # ── Task Dispatcher ──────────────────────────────────────────────────
 
@@ -223,14 +258,11 @@ class EvaluationRunner:
             pitch_in = SalesPitchInput(
                 seller_name=input_data.get("seller_name", "Seller"),
                 seller_offering=input_data.get("seller_offering", "Product"),
-                prospect_name=input_data.get("prospect_name", "Prospect"),
-                prospect_role=input_data.get("prospect_role", "Role"),
-                company_name=input_data.get("company_name", "Company"),
-                requirement_summary=input_data.get("requirement_summary", ""),
-                intent_level=input_data.get("intent_level", "MEDIUM"),
-                urgency_level=input_data.get("urgency_level", "MEDIUM"),
+                target_prospect_name=input_data.get("prospect_name", input_data.get("target_prospect_name", "Prospect")),
+                target_company_name=input_data.get("company_name", input_data.get("target_company_name", "Company")),
+                custom_instructions=input_data.get("requirement_summary", input_data.get("custom_instructions", "")),
             )
-            return await service.generate(pitch_in)
+            return await service.generate_async(pitch_in)
 
         elif task == "conversation_intelligence":
             service = ConversationIntelligenceService(provider=self.provider)

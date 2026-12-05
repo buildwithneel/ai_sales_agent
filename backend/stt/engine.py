@@ -37,20 +37,47 @@ class STTEngine:
     def __init__(self):
         self.model = None
         self._loaded = False
+        self._groq_rotator = None
+        self._groq_rotator_source = None
 
     @staticmethod
-    def _get_groq_key() -> str:
-        key = (os.getenv("GROQ_API_KEY") or getattr(config, "GROQ_API_KEY", "")).strip()
-        if key.lower() in ("your_groq_api_key_here", "your_api_key_here", "none", "null"):
-            return ""
-        return key
+    def _get_groq_keys() -> list[str]:
+        from ai.core.key_rotator import parse_api_keys
+
+        env_keys = parse_api_keys(
+            env_var_names=("GROQ_API_KEYS", "GROQ_API_KEY"),
+            numbered_prefixes=("GROQ_API_KEY_",),
+        )
+        if env_keys:
+            return env_keys
+        cfg_keys = list(getattr(config, "GROQ_API_KEYS", []) or [])
+        if cfg_keys:
+            return cfg_keys
+        single = getattr(config, "GROQ_API_KEY", "")
+        return parse_api_keys(explicit_keys=single)
+
+    def _get_groq_rotator(self):
+        from ai.core.key_rotator import APIKeyRotator
+
+        keys = self._get_groq_keys()
+        key_tuple = tuple(keys)
+        if self._groq_rotator is None or self._groq_rotator_source != key_tuple:
+            self._groq_rotator = APIKeyRotator(keys)
+            self._groq_rotator_source = key_tuple
+        return self._groq_rotator
+
+    @classmethod
+    def _get_groq_key(cls) -> str:
+        keys = cls._get_groq_keys()
+        return keys[0] if keys else ""
 
     def load(self):
         """Load STT engine — uses Groq Whisper or Sarvam Cloud API when configured, else faster-whisper."""
         provider = (os.getenv("STT_PROVIDER") or getattr(config, "STT_PROVIDER", "groq")).strip().lower()
-        if provider == "groq" and self._get_groq_key():
+        groq_keys = self._get_groq_keys()
+        if provider == "groq" and groq_keys:
             stt_model = os.getenv("GROQ_STT_MODEL") or getattr(config, "GROQ_STT_MODEL", "whisper-large-v3-turbo")
-            print(f"[STT] Groq Speech-to-Text ({stt_model}) ready")
+            print(f"[STT] Groq Speech-to-Text ({stt_model}, {len(groq_keys)} key(s)) ready")
             self._loaded = True
             return
 
@@ -97,12 +124,15 @@ class STTEngine:
         sf.write(buf, audio, config.SAMPLE_RATE, format="WAV")
         buf.seek(0)
 
-        api_key = self._get_groq_key()
+        rotator = self._get_groq_rotator()
+        if not rotator.has_keys:
+            print("[STT] No Groq API keys configured, falling back to Whisper...")
+            return self._transcribe_whisper(audio, language)
+
         base_url = (os.getenv("GROQ_BASE_URL") or getattr(config, "GROQ_BASE_URL", "https://api.groq.com/openai/v1")).rstrip("/")
         stt_model = os.getenv("GROQ_STT_MODEL") or getattr(config, "GROQ_STT_MODEL", "whisper-large-v3-turbo")
 
-        headers = {"Authorization": f"Bearer {api_key}"}
-        files = {"file": ("audio.wav", buf.getvalue(), "audio/wav")}
+        wav_bytes = buf.getvalue()
         data = {
             "model": stt_model,
             "response_format": "verbose_json",
@@ -110,39 +140,70 @@ class STTEngine:
         if language:
             data["language"] = self._LANG_NAME_TO_CODE.get(language.lower(), language)
 
-        try:
-            res = requests.post(
-                f"{base_url}/audio/transcriptions",
-                headers=headers,
-                files=files,
-                data=data,
-                timeout=15.0,
-            )
-            res.raise_for_status()
-            resp = res.json()
-            raw_lang = str(resp.get("language") or language or "en").strip().lower()
-            detected_lang = self._LANG_NAME_TO_CODE.get(raw_lang, raw_lang.split("-")[0] if "-" in raw_lang else raw_lang)
-            text = (resp.get("text") or "").strip()
-            raw_segments = resp.get("segments") or []
-            segments = [
-                {
-                    "start": seg.get("start", 0),
-                    "end": seg.get("end", len(audio) / config.SAMPLE_RATE),
-                    "text": (seg.get("text") or "").strip(),
-                }
-                for seg in raw_segments
-            ] or [{"start": 0, "end": len(audio) / config.SAMPLE_RATE, "text": text}]
+        last_err = None
+        for api_key in rotator.iter_keys():
+            headers = {"Authorization": f"Bearer {api_key}"}
+            files = {"file": ("audio.wav", wav_bytes, "audio/wav")}
+            try:
+                res = requests.post(
+                    f"{base_url}/audio/transcriptions",
+                    headers=headers,
+                    files=files,
+                    data=data,
+                    timeout=15.0,
+                )
+                if res.status_code == 429:
+                    retry_after = None
+                    ra_hdr = res.headers.get("retry-after")
+                    if ra_hdr:
+                        try:
+                            retry_after = float(ra_hdr)
+                        except ValueError:
+                            retry_after = None
+                    rotator.mark_rate_limited(api_key, retry_after=retry_after)
+                    last_err = RuntimeError(f"429 rate limit on Groq STT key")
+                    continue
+                if res.status_code in (401, 403):
+                    rotator.mark_invalid(api_key)
+                    last_err = RuntimeError(f"{res.status_code} auth error on Groq STT key")
+                    continue
+                res.raise_for_status()
+                resp = res.json()
+                raw_lang = str(resp.get("language") or language or "en").strip().lower()
+                detected_lang = self._LANG_NAME_TO_CODE.get(raw_lang, raw_lang.split("-")[0] if "-" in raw_lang else raw_lang)
+                text = (resp.get("text") or "").strip()
+                raw_segments = resp.get("segments") or []
+                segments = [
+                    {
+                        "start": seg.get("start", 0),
+                        "end": seg.get("end", len(audio) / config.SAMPLE_RATE),
+                        "text": (seg.get("text") or "").strip(),
+                    }
+                    for seg in raw_segments
+                ] or [{"start": 0, "end": len(audio) / config.SAMPLE_RATE, "text": text}]
 
-            return {
-                "text": text,
-                "language": detected_lang,
-                "confidence": 0.95,
-                "duration_s": time.time() - t0,
-                "segments": segments,
-            }
-        except Exception as e:
-            print(f"[STT] Groq STT error ({e}), falling back to Whisper...")
-            return self._transcribe_whisper(audio, language)
+                return {
+                    "text": text,
+                    "language": detected_lang,
+                    "confidence": 0.95,
+                    "duration_s": time.time() - t0,
+                    "segments": segments,
+                }
+            except Exception as e:
+                last_err = e
+                err_str = str(e).lower()
+                if "429" in err_str or "rate" in err_str:
+                    rotator.mark_rate_limited(api_key)
+                    continue
+                if "401" in err_str or "403" in err_str:
+                    rotator.mark_invalid(api_key)
+                    continue
+                if any(code in err_str for code in ("500", "502", "503", "504", "timeout")):
+                    continue
+                break
+
+        print(f"[STT] Groq STT error ({last_err}), falling back to Whisper...")
+        return self._transcribe_whisper(audio, language)
 
     def _transcribe_sarvam(self, audio: np.ndarray, language: str = None) -> dict:
         import io

@@ -10,7 +10,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 from typing import Any, Dict, List, Optional
-from ai.fine_tuning.schemas import CheckpointError, CheckpointMetadata
+from ai.fine_tuning.schemas import CheckpointError, CheckpointMetadata, get_canonical_base_model
 
 
 class CheckpointManager:
@@ -32,13 +32,16 @@ class CheckpointManager:
         val_loss: Optional[float] = None,
         metrics: Optional[Dict[str, float]] = None,
         checkpoint_path: Optional[str] = None,
-        base_model: str = "gemma3:4b",
+        base_model: Optional[str] = None,
     ) -> CheckpointMetadata:
         """
         Record a new checkpoint with its training metrics.
         """
-        if base_model != "gemma3:4b":
-            raise CheckpointError(f"Base model must remain 'gemma3:4b', received: '{base_model}'")
+        resolved_base = (base_model or get_canonical_base_model()).strip()
+        if resolved_base.lower() == "gemma3:4b":
+            raise CheckpointError(
+                f"Legacy model 'gemma3:4b' is replaced by Groq API; use '{get_canonical_base_model()}'."
+            )
 
         ckpt_dir = Path(checkpoint_path) if checkpoint_path else (self.checkpoints_dir / checkpoint_id)
         ckpt_dir.mkdir(parents=True, exist_ok=True)
@@ -48,7 +51,7 @@ class CheckpointManager:
             run_id=run_id,
             step=step,
             epoch=epoch,
-            base_model=base_model,
+            base_model=resolved_base,
             dataset_fingerprint=dataset_fingerprint,
             train_loss=train_loss,
             val_loss=val_loss,

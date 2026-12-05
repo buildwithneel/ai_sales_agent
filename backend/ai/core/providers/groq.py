@@ -9,10 +9,11 @@ structured JSON Pydantic output generation.
 import os
 import json
 import asyncio
-from typing import Type, TypeVar, Generator, Optional, List, Any, Dict
+from typing import Type, TypeVar, Generator, Optional, List, Any, Dict, Sequence
 from pydantic import BaseModel
 
 from ai.core.providers.base import BaseAIProvider
+from ai.core.key_rotator import APIKeyRotator, parse_api_keys
 from ai.core.structured_output import StructuredOutputValidator
 import config
 
@@ -33,6 +34,7 @@ class GroqProvider(BaseAIProvider):
         temperature: Optional[float] = None,
         timeout: Optional[float] = None,
         api_key: Optional[str] = None,
+        api_keys: Optional[Sequence[str] | str] = None,
         base_url: Optional[str] = None,
         max_tokens: Optional[int] = None,
         **kwargs: Any,
@@ -56,11 +58,28 @@ class GroqProvider(BaseAIProvider):
             **kwargs,
         )
 
-        self.api_key = (
-            api_key
-            if api_key is not None
-            else (getattr(config, "GROQ_API_KEY", "") or os.getenv("GROQ_API_KEY", ""))
-        ).strip()
+        explicit: List[str] = []
+        if api_keys is not None:
+            if isinstance(api_keys, str):
+                explicit.append(api_keys)
+            else:
+                explicit.extend(str(k) for k in api_keys)
+        if api_key is not None:
+            explicit.append(api_key)
+
+        if explicit:
+            resolved_keys = parse_api_keys(explicit_keys=explicit)
+        else:
+            resolved_keys = parse_api_keys(
+                env_var_names=("GROQ_API_KEYS", "GROQ_API_KEY"),
+                numbered_prefixes=("GROQ_API_KEY",),
+            )
+            if not resolved_keys:
+                cfg_key = (getattr(config, "GROQ_API_KEY", "") or "").strip()
+                resolved_keys = parse_api_keys(explicit_keys=cfg_key)
+
+        self._rotator = APIKeyRotator(resolved_keys)
+        self.api_key = resolved_keys[0] if resolved_keys else ""
         self.base_url = (
             base_url
             or getattr(config, "GROQ_BASE_URL", None)
@@ -72,48 +91,82 @@ class GroqProvider(BaseAIProvider):
             else getattr(config, "GROQ_MAX_TOKENS", 2048)
         )
         self._client = None
+        self._clients: Dict[str, Any] = {}
 
     @property
     def provider_name(self) -> str:
         return "groq"
 
-    def _get_client(self):
-        """Lazy-instantiate Groq or OpenAI-compatible client pointed at Groq."""
-        if self._client is not None:
-            return self._client
+    @property
+    def key_count(self) -> int:
+        return self._rotator.count
 
-        if not self.api_key or self.api_key.lower() in (
-            "your_groq_api_key_here",
-            "your_api_key_here",
-            "none",
-            "null",
-        ):
-            raise GroqProviderError(
-                "GROQ_API_KEY is not set. Add a valid Groq API key (gsk_...) in backend/.env."
-            )
+    def _build_client_for_key(self, key: str):
+        """Instantiate or retrieve cached Groq/OpenAI-compatible client for a specific API key."""
+        if key in self._clients:
+            return self._clients[key]
 
-        # Prefer official groq SDK if installed; otherwise use openai client against Groq's OpenAI-compatible endpoint
         try:
             from groq import Groq
-            self._client = Groq(api_key=self.api_key, timeout=self.timeout)
-            return self._client
+            client = Groq(api_key=key, timeout=self.timeout)
+            self._clients[key] = client
+            return client
         except ImportError:
             pass
 
         try:
             from openai import OpenAI
-            self._client = OpenAI(
-                api_key=self.api_key,
+            client = OpenAI(
+                api_key=key,
                 base_url=self.base_url,
                 timeout=self.timeout,
             )
-            return self._client
+            self._clients[key] = client
+            return client
         except ImportError as exc:
             raise GroqProviderError(
                 "Neither 'groq' nor 'openai' Python package is installed. Run 'pip install groq' or 'pip install openai'."
             ) from exc
         except Exception as exc:
             raise GroqProviderError(f"Failed to initialize Groq client: {exc}") from exc
+
+    def _get_client(self):
+        """Lazy-instantiate Groq or OpenAI-compatible client (supports single-client test injection)."""
+        if self._client is not None:
+            return self._client
+
+        key = self._rotator.next_key()
+        if not key:
+            raise GroqProviderError(
+                "GROQ_API_KEY is not set. Add one or more valid Groq API keys (gsk_...) in backend/.env."
+            )
+        return self._build_client_for_key(key)
+
+    def _iter_clients(self) -> List[tuple[str, Any]]:
+        """Yield (api_key, client) pairs in round-robin failover order."""
+        if self._client is not None:
+            return [(self.api_key or "injected", self._client)]
+        keys = self._rotator.iter_keys()
+        if not keys:
+            raise GroqProviderError(
+                "GROQ_API_KEY is not set. Add one or more valid Groq API keys (gsk_...) in backend/.env."
+            )
+        return [(k, self._build_client_for_key(k)) for k in keys]
+
+    def _classify_and_cooldown(self, key: str, exc: Exception) -> bool:
+        """Record cooldown on key and return True if the request should retry on the next key."""
+        err_str = str(exc).lower()
+        status_code = getattr(exc, "status_code", None)
+        if status_code == 429 or "rate_limit" in err_str or "rate limit" in err_str:
+            self._rotator.mark_rate_limited(key)
+            return True
+        if status_code in (401, 403) or "invalid_api_key" in err_str or "invalid api key" in err_str or "quota" in err_str:
+            self._rotator.mark_invalid(key)
+            return True
+        if status_code is not None and status_code >= 500:
+            self._rotator.mark_rate_limited(key, retry_after=15.0)
+            return True
+        return False
 
     @staticmethod
     def _build_messages(
@@ -162,8 +215,8 @@ class GroqProvider(BaseAIProvider):
         max_tokens: Optional[int] = None,
         **kwargs: Any,
     ) -> str:
-        """Generate text response synchronously via Groq Chat Completions."""
-        client = self._get_client()
+        """Generate text response synchronously via Groq Chat Completions with key rotation."""
+        client_pairs = self._iter_clients()
         msgs = self._build_messages(prompt, system_prompt, messages)
         temp = temperature if temperature is not None else self.temperature
         tokens = max_tokens or self.default_max_tokens
@@ -179,17 +232,24 @@ class GroqProvider(BaseAIProvider):
         if "response_format" in kwargs and kwargs["response_format"] is not None:
             call_kwargs["response_format"] = kwargs["response_format"]
 
-        try:
-            res = client.chat.completions.create(**call_kwargs)
-            if getattr(res, "choices", None):
-                content = getattr(res.choices[0].message, "content", None)
-                if content:
-                    return content.strip()
-            return ""
-        except Exception as exc:
-            if isinstance(exc, GroqProviderError):
-                raise
-            raise self._handle_groq_exception(exc, action="generation") from exc
+        last_exc: Optional[Exception] = None
+        for idx, (key, client) in enumerate(client_pairs):
+            try:
+                res = client.chat.completions.create(**call_kwargs)
+                if getattr(res, "choices", None):
+                    content = getattr(res.choices[0].message, "content", None)
+                    if content:
+                        return content.strip()
+                return ""
+            except Exception as exc:
+                last_exc = exc
+                if isinstance(exc, GroqProviderError):
+                    raise
+                if idx < len(client_pairs) - 1 and self._classify_and_cooldown(key, exc):
+                    continue
+                raise self._handle_groq_exception(exc, action="generation") from exc
+
+        raise self._handle_groq_exception(last_exc or RuntimeError("No Groq keys available"), action="generation")
 
     async def generate_async(
         self,
@@ -220,33 +280,44 @@ class GroqProvider(BaseAIProvider):
         max_tokens: Optional[int] = None,
         **kwargs: Any,
     ) -> Generator[str, None, None]:
-        """Stream text response tokens synchronously from Groq Chat Completions."""
-        client = self._get_client()
+        """Stream text response tokens synchronously from Groq Chat Completions with key rotation."""
+        client_pairs = self._iter_clients()
         msgs = self._build_messages(prompt, system_prompt, messages)
         temp = temperature if temperature is not None else self.temperature
         tokens = max_tokens or self.default_max_tokens
 
-        try:
-            stream_kwargs: Dict[str, Any] = {
-                "model": self.model,
-                "messages": msgs,
-                "temperature": temp,
-                "max_tokens": tokens,
-                "stream": True,
-            }
-            if "gpt-oss" in (self.model or "").lower():
-                stream_kwargs["reasoning_effort"] = kwargs.get("reasoning_effort", "low")
-            stream = client.chat.completions.create(**stream_kwargs)
-            for chunk in stream:
-                if getattr(chunk, "choices", None):
-                    delta = chunk.choices[0].delta
-                    content = getattr(delta, "content", None)
-                    if content:
-                        yield content
-        except Exception as exc:
-            if isinstance(exc, GroqProviderError):
-                raise
-            raise self._handle_groq_exception(exc, action="streaming") from exc
+        stream_kwargs: Dict[str, Any] = {
+            "model": self.model,
+            "messages": msgs,
+            "temperature": temp,
+            "max_tokens": tokens,
+            "stream": True,
+        }
+        if "gpt-oss" in (self.model or "").lower():
+            stream_kwargs["reasoning_effort"] = kwargs.get("reasoning_effort", "low")
+
+        last_exc: Optional[Exception] = None
+        for idx, (key, client) in enumerate(client_pairs):
+            yielded_any = False
+            try:
+                stream = client.chat.completions.create(**stream_kwargs)
+                for chunk in stream:
+                    if getattr(chunk, "choices", None):
+                        delta = chunk.choices[0].delta
+                        content = getattr(delta, "content", None)
+                        if content:
+                            yielded_any = True
+                            yield content
+                return
+            except Exception as exc:
+                last_exc = exc
+                if isinstance(exc, GroqProviderError):
+                    raise
+                if not yielded_any and idx < len(client_pairs) - 1 and self._classify_and_cooldown(key, exc):
+                    continue
+                raise self._handle_groq_exception(exc, action="streaming") from exc
+
+        raise self._handle_groq_exception(last_exc or RuntimeError("No Groq keys available"), action="streaming")
 
     def generate_structured(
         self,

@@ -25,12 +25,15 @@ HAS_SARVAM_KEY = bool(
     and SARVAM_API_KEY.lower() not in ("your_sarvam_api_key_here", "your_api_key_here", "none", "null")
 )
 
-# Check for Groq API key availability
-GROQ_API_KEY = os.getenv("GROQ_API_KEY", "").strip()
-HAS_GROQ_KEY = bool(
-    GROQ_API_KEY
-    and GROQ_API_KEY.lower() not in ("your_groq_api_key_here", "your_api_key_here", "none", "null")
+# Check for Groq API key availability (supports single key + comma-separated/numbered rotation keys)
+from ai.core.key_rotator import parse_api_keys
+
+GROQ_API_KEYS = parse_api_keys(
+    env_var_names=("GROQ_API_KEYS", "GROQ_API_KEY"),
+    numbered_prefixes=("GROQ_API_KEY_",),
 )
+GROQ_API_KEY = GROQ_API_KEYS[0] if GROQ_API_KEYS else ""
+HAS_GROQ_KEY = bool(GROQ_API_KEYS)
 GROQ_BASE_URL = os.getenv("GROQ_BASE_URL", "https://api.groq.com/openai/v1").strip()
 GROQ_MODEL = os.getenv("GROQ_MODEL", "openai/gpt-oss-120b").strip()
 GROQ_STT_MODEL = os.getenv("GROQ_STT_MODEL", "whisper-large-v3-turbo").strip()
@@ -38,6 +41,18 @@ GROQ_TTS_MODEL = os.getenv("GROQ_TTS_MODEL", "canopylabs/orpheus-v1-english").st
 GROQ_TTS_VOICE = os.getenv("GROQ_TTS_VOICE", "autumn").strip()
 GROQ_TEMPERATURE = float(os.getenv("GROQ_TEMPERATURE", "0.5"))
 GROQ_MAX_TOKENS = int(os.getenv("GROQ_MAX_TOKENS", "2048"))
+
+# Check for Anthropic Claude API key availability (supports multi-key rotation)
+CLAUDE_API_KEYS = parse_api_keys(
+    env_var_names=("CLAUDE_API_KEYS", "ANTHROPIC_API_KEYS", "CLAUDE_API_KEY", "ANTHROPIC_API_KEY"),
+    numbered_prefixes=("CLAUDE_API_KEY_", "ANTHROPIC_API_KEY_"),
+)
+CLAUDE_API_KEY = CLAUDE_API_KEYS[0] if CLAUDE_API_KEYS else ""
+HAS_CLAUDE_KEY = bool(CLAUDE_API_KEYS)
+CLAUDE_BASE_URL = os.getenv("CLAUDE_BASE_URL", "https://api.anthropic.com/v1").strip()
+CLAUDE_MODEL = os.getenv("CLAUDE_MODEL", "claude-sonnet-4-20250514").strip()
+CLAUDE_TEMPERATURE = float(os.getenv("CLAUDE_TEMPERATURE", "0.5"))
+CLAUDE_MAX_TOKENS = int(os.getenv("CLAUDE_MAX_TOKENS", "2048"))
 
 # ─── Audio Parameters ───────────────────────────────────────────────
 SAMPLE_RATE = 16000          # 16kHz for STT input
@@ -81,14 +96,18 @@ SARVAM_LANG_MAP = {
 }
 
 # ─── LLM & AI Provider Config ─────────────────────────────────────────
-# Voice Call & On-Call LLM Provider: Groq Cloud (with Ollama fallback)
-# Non-Call AI Tasks (Intelligence, Signals, NBA, Analysis): Local Ollama Gemma 3 4B
+# Primary AI Provider across Voice & Non-Call Tasks: Groq Cloud (with Claude/Ollama fallback)
 LLM_PROVIDER = os.getenv("LLM_PROVIDER", "groq").strip().lower()
-AI_PROVIDER = os.getenv("AI_PROVIDER", "ollama").strip().lower()
+AI_PROVIDER = os.getenv("AI_PROVIDER", "groq").strip().lower()
 SARVAM_LLM_MODEL = os.getenv("SARVAM_LLM_MODEL", "sarvam-105b")
 
 # AI Model defaults to Groq openai/gpt-oss-120b when AI_PROVIDER=groq
-_default_ai_model = GROQ_MODEL if AI_PROVIDER == "groq" else "gemma3:4b"
+if AI_PROVIDER == "groq":
+    _default_ai_model = GROQ_MODEL
+elif AI_PROVIDER in ("claude", "anthropic"):
+    _default_ai_model = CLAUDE_MODEL
+else:
+    _default_ai_model = "gemma3:4b"
 AI_MODEL = os.getenv("AI_MODEL", _default_ai_model)
 AI_TEMPERATURE = float(os.getenv("AI_TEMPERATURE", "0.5"))
 AI_TIMEOUT = float(os.getenv("AI_TIMEOUT", "60.0"))

@@ -958,6 +958,10 @@ async def get_config():
         "groqModel": getattr(config, "GROQ_MODEL", "openai/gpt-oss-120b"),
         "groqSttModel": getattr(config, "GROQ_STT_MODEL", "whisper-large-v3-turbo"),
         "groqKeyConfigured": getattr(config, "HAS_GROQ_KEY", False),
+        "groqKeyCount": len(getattr(config, "GROQ_API_KEYS", []) or []),
+        "claudeModel": getattr(config, "CLAUDE_MODEL", "claude-sonnet-4-20250514"),
+        "claudeKeyConfigured": getattr(config, "HAS_CLAUDE_KEY", False),
+        "claudeKeyCount": len(getattr(config, "CLAUDE_API_KEYS", []) or []),
         "sarvamKeyConfigured": getattr(config, "HAS_SARVAM_KEY", False),
         "mode": "voice_interactive",
         "instruction": (
@@ -1129,6 +1133,123 @@ async def analyze_lead_intelligence(req: IntelligenceAnalyzeRequest):
         }
     except Exception as e:
         return {"status": "error", "detail": str(e)}
+
+
+class FineTuningTrainRequest(BaseModel):
+    examples: list[dict]
+    datasetVersion: str = "v1.0.0"
+    epochs: int = 3
+    loraRank: int = 16
+    baseModel: Optional[str] = None
+    mockMode: bool = False
+    uploadToGroq: bool = False
+
+
+class ModelEvaluationRequest(BaseModel):
+    adapterId: Optional[str] = None
+    adapterPath: Optional[str] = None
+    caseIds: Optional[list[str]] = None
+    maxCases: Optional[int] = None
+    autoPromote: bool = False
+    useMockProvider: bool = False
+
+
+@app.get("/api/fine-tuning/adapters")
+async def list_fine_tuned_adapters():
+    """List registered Groq LoRA adapters and canonical base model info."""
+    from ai.fine_tuning.adapters import AdapterManager
+    from ai.fine_tuning.schemas import get_canonical_base_model
+
+    manager = AdapterManager()
+    return {
+        "status": "success",
+        "canonicalBaseModel": get_canonical_base_model(),
+        "adapters": [a.model_dump() for a in manager.list_adapters()],
+    }
+
+
+@app.post("/api/fine-tuning/train")
+async def train_groq_lora_adapter(req: FineTuningTrainRequest):
+    """Run LoRA fine-tuning, domain distillation, and BYOA ZIP packaging via Groq API."""
+    from ai.fine_tuning.config import get_default_training_config
+    from ai.fine_tuning.schemas import TrainingExample
+    from ai.fine_tuning.splitting import DatasetSplitter
+    from ai.fine_tuning.trainer import FineTuningTrainer
+    from ai.fine_tuning.versioning import compute_dataset_fingerprint
+
+    parsed_examples = [TrainingExample(**item) for item in req.examples]
+    if not parsed_examples:
+        raise HTTPException(status_code=400, detail="At least 1 training example is required.")
+
+    splitter = DatasetSplitter(train_ratio=0.8, val_ratio=0.1, test_ratio=0.1, seed=42)
+    split = splitter.split(parsed_examples)
+    fingerprint = compute_dataset_fingerprint(parsed_examples, dataset_name="api_dataset")
+
+    train_cfg = get_default_training_config(
+        dataset_version=req.datasetVersion,
+        mock_mode=req.mockMode,
+        base_model=req.baseModel,
+        use_groq_api=not req.mockMode,
+        upload_to_groq=req.uploadToGroq,
+    )
+    train_cfg.epochs = req.epochs
+    train_cfg.lora.r = req.loraRank
+
+    trainer = FineTuningTrainer(config=train_cfg)
+    adapter_meta = await asyncio.to_thread(trainer.train, split, fingerprint)
+    return {"status": "success", "adapter": adapter_meta.model_dump()}
+
+
+@app.post("/api/evaluation/run")
+async def run_groq_model_evaluation(req: ModelEvaluationRequest):
+    """Evaluate Groq canonical model (and optional LoRA adapter) against AI-12 golden benchmark."""
+    from ai.fine_tuning.adapters import AdapterManager
+    from evaluation.config import EvaluationConfig
+    from evaluation.datasets import compute_eval_dataset_fingerprint, get_golden_benchmark
+    from evaluation.reporting import evaluate_production_readiness, save_reports
+    from evaluation.runners import EvaluationRunner
+
+    cases = get_golden_benchmark()
+    if req.caseIds:
+        allowed = set(req.caseIds)
+        cases = [c for c in cases if c.case_id in allowed]
+    if req.maxCases is not None and req.maxCases > 0:
+        cases = cases[: req.maxCases]
+
+    eval_cfg = EvaluationConfig()
+    base_runner = EvaluationRunner(use_groq=not req.useMockProvider)
+    base_results = await base_runner.run_all(cases)
+
+    resolved_adapter_path = req.adapterPath
+    if req.adapterId and not resolved_adapter_path:
+        meta = AdapterManager().get_adapter(req.adapterId)
+        if not meta:
+            raise HTTPException(status_code=404, detail=f"Adapter '{req.adapterId}' not found.")
+        resolved_adapter_path = meta.adapter_path
+
+    adapter_results = None
+    if resolved_adapter_path:
+        adapter_runner = EvaluationRunner(
+            adapter_path=resolved_adapter_path,
+            use_groq=not req.useMockProvider,
+        )
+        adapter_results = await adapter_runner.run_all(cases)
+
+    run_id = f"eval_api_{int(time.time())}"
+    report = evaluate_production_readiness(
+        results=base_results,
+        config=eval_cfg,
+        run_id=run_id,
+        model_name=eval_cfg.model_name,
+        dataset_fingerprint=compute_eval_dataset_fingerprint(cases),
+        adapter_results=adapter_results,
+    )
+    json_path, md_path = save_reports(report, output_dir=eval_cfg.output_dir)
+    return {
+        "status": "success",
+        "report": report.model_dump(),
+        "reportFiles": {"json": str(json_path), "markdown": str(md_path)},
+    }
 
 
 if __name__ == "__main__":

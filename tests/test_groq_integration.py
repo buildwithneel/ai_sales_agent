@@ -18,7 +18,9 @@ if backend_path not in sys.path:
 
 import config
 from ai.core.factory import get_ai_provider, reset_default_ai_provider
+from ai.core.key_rotator import APIKeyRotator, parse_api_keys
 from ai.core.providers.groq import GroqProvider, GroqProviderError
+from ai.core.providers.claude import ClaudeProvider, ClaudeProviderError
 from ai.brain import AIBrain
 from stt.engine import STTEngine
 from tts.engine import TTSEngine
@@ -36,15 +38,21 @@ class TestGroqIntegration(unittest.TestCase):
     def tearDown(self):
         reset_default_ai_provider()
 
-    def test_factory_supports_split_groq_and_ollama_routing(self):
-        """Calls (LLM_PROVIDER/STT_PROVIDER) use Groq while non-call AI_PROVIDER uses local Ollama."""
+    def test_factory_routes_all_ai_to_groq_by_default(self):
+        """All AI workloads (LLM_PROVIDER, STT_PROVIDER, AI_PROVIDER) route to Groq Cloud by default."""
         self.assertEqual(config.LLM_PROVIDER, "groq")
         self.assertEqual(config.STT_PROVIDER, "groq")
-        self.assertEqual(config.AI_PROVIDER, "ollama")
-        groq_provider = get_ai_provider("groq", force_new=True)
+        self.assertEqual(config.AI_PROVIDER, "groq")
+        self.assertEqual(config.AI_MODEL, config.GROQ_MODEL)
+        groq_provider = get_ai_provider(force_new=True)
         self.assertIsInstance(groq_provider, GroqProvider)
         self.assertEqual(groq_provider.provider_name, "groq")
         self.assertEqual(groq_provider.model, config.GROQ_MODEL)
+
+        claude_provider = get_ai_provider("claude", force_new=True)
+        self.assertIsInstance(claude_provider, ClaudeProvider)
+        self.assertEqual(claude_provider.provider_name, "claude")
+        self.assertEqual(claude_provider.model, config.CLAUDE_MODEL)
 
     def test_groq_provider_missing_key_raises_clear_error(self):
         """GroqProvider should fail cleanly with an actionable error if GROQ_API_KEY is unset."""
@@ -157,6 +165,129 @@ class TestGroqIntegration(unittest.TestCase):
         groq_tts_mock.assert_not_called()
         multi_mock.assert_called_once()
         self.assertEqual(len(out), 2400)
+
+    def test_api_key_rotator_round_robin_and_cooldowns(self):
+        """APIKeyRotator parses multi-key env formats, rotates round-robin, and skips rate-limited/invalid keys."""
+        with patch.dict(
+            os.environ,
+            {
+                "TEST_ROT_KEYS": "sk-key-one, sk-key-two;your_api_key_here\nsk-key-one",
+                "TEST_ROT_KEY_1": "sk-key-three",
+                "TEST_ROT_KEY_2": "none",
+            },
+            clear=False,
+        ):
+            parsed = parse_api_keys(
+                env_var_names=("TEST_ROT_KEYS",),
+                numbered_prefixes=("TEST_ROT_KEY_",),
+            )
+        self.assertEqual(parsed, ["sk-key-one", "sk-key-two", "sk-key-three"])
+
+        rotator = APIKeyRotator(["k1", "k2", "k3"])
+        self.assertEqual(rotator.next_key(), "k1")
+        self.assertEqual(rotator.next_key(), "k2")
+        rotator.mark_rate_limited("k3", retry_after=30.0)
+        rotator.mark_invalid("k1")
+        self.assertEqual(rotator.iter_keys(), ["k2", "k3", "k1"])
+        rotator.reset_health()
+        self.assertEqual(len(rotator.iter_keys()), 3)
+
+    def test_groq_provider_rotates_keys_on_rate_limit(self):
+        """GroqProvider should fail over to the next key when the active key returns 429."""
+        provider = GroqProvider(api_keys=["gsk_key_1", "gsk_key_2"])
+
+        failing_client = MagicMock()
+        failing_client.chat.completions.create.side_effect = RuntimeError("Error code: 429 - rate_limit_exceeded")
+
+        ok_client = MagicMock()
+        ok_client.chat.completions.create.return_value = SimpleNamespace(
+            choices=[SimpleNamespace(message=SimpleNamespace(content="Rotated Groq OK"))]
+        )
+
+        provider._clients["gsk_key_1"] = failing_client
+        provider._clients["gsk_key_2"] = ok_client
+
+        result = provider.generate(prompt="Hello")
+        self.assertEqual(result, "Rotated Groq OK")
+        self.assertEqual(failing_client.chat.completions.create.call_count, 1)
+        self.assertEqual(ok_client.chat.completions.create.call_count, 1)
+
+    def test_claude_provider_rotates_keys_streams_and_structures_json(self):
+        """ClaudeProvider supports multi-key failover (429 -> next key), SSE streaming, and structured JSON."""
+        provider = ClaudeProvider(api_keys=["sk-ant-1", "sk-ant-2"])
+
+        resp_429 = MagicMock(status_code=429, text="rate_limit_error")
+        resp_ok = MagicMock(status_code=200)
+        resp_ok.json.return_value = {
+            "content": [{"type": "text", "text": '{"company": "Razorpay", "intent_score": 88}'}]
+        }
+
+        with patch("httpx.post", side_effect=[resp_429, resp_ok]) as post_mock:
+            parsed = provider.generate_structured("Analyze Razorpay", schema=_SampleIntelSchema)
+
+        self.assertEqual(post_mock.call_count, 2)
+        self.assertEqual(post_mock.call_args_list[0].kwargs["headers"]["x-api-key"], "sk-ant-1")
+        self.assertEqual(post_mock.call_args_list[1].kwargs["headers"]["x-api-key"], "sk-ant-2")
+        self.assertEqual(parsed.company, "Razorpay")
+        self.assertEqual(parsed.intent_score, 88)
+
+        stream_cm = MagicMock()
+        stream_res = MagicMock(status_code=200)
+        stream_res.iter_lines.return_value = [
+            'event: content_block_delta',
+            'data: {"type":"content_block_delta","delta":{"type":"text_delta","text":"Hello "}}',
+            'data: {"type":"content_block_delta","delta":{"type":"text_delta","text":"from Claude"}}',
+            'data: {"type":"message_stop"}',
+        ]
+        stream_cm.__enter__.return_value = stream_res
+        stream_cm.__exit__.return_value = False
+
+        with patch("httpx.stream", return_value=stream_cm):
+            chunks = list(provider.generate_stream("Say hi"))
+
+        self.assertEqual("".join(chunks), "Hello from Claude")
+
+    def test_stt_engine_rotates_groq_keys_on_429(self):
+        """STTEngine retries the next Groq key on HTTP 429 before falling back to local Whisper."""
+        stt = STTEngine()
+        audio = np.zeros(1600, dtype=np.float32)
+
+        resp_429 = MagicMock(status_code=429, headers={})
+        resp_ok = MagicMock(status_code=200)
+        resp_ok.raise_for_status.return_value = None
+        resp_ok.json.return_value = {
+            "text": "Yes let us schedule",
+            "language": "english",
+            "segments": [{"start": 0.0, "end": 1.0, "text": "Yes let us schedule"}],
+        }
+
+        with patch.dict(os.environ, {"STT_PROVIDER": "groq", "GROQ_API_KEYS": "gsk_a,gsk_b"}):
+            with patch("requests.post", side_effect=[resp_429, resp_ok]) as post_mock:
+                result = stt.transcribe(audio)
+
+        self.assertEqual(post_mock.call_count, 2)
+        self.assertEqual(post_mock.call_args_list[0].kwargs["headers"]["Authorization"], "Bearer gsk_a")
+        self.assertEqual(post_mock.call_args_list[1].kwargs["headers"]["Authorization"], "Bearer gsk_b")
+        self.assertEqual(result["text"], "Yes let us schedule")
+
+    def test_aibrain_supports_claude_provider(self):
+        """AIBrain routes pitch and streaming turns to ClaudeProvider when LLM_PROVIDER=claude."""
+        brain = AIBrain(agent_name="Alex", company_name="Vidur AI")
+        mock_claude = MagicMock()
+        mock_claude.generate.return_value = "Hi Priya, this is Alex from Vidur AI calling about your outbound demo."
+        mock_claude.generate_stream.return_value = iter(["Sure thing, ", "happy to share pricing."])
+
+        with patch.dict(os.environ, {"LLM_PROVIDER": "claude", "CLAUDE_API_KEY": "sk-ant-test"}):
+            with patch.object(brain, "_get_claude_provider", return_value=mock_claude):
+                pitch = brain.generate_dynamic_opening_pitch(
+                    prospect_name="Priya",
+                    company_name="Razorpay",
+                    language="en",
+                )
+                streamed = list(brain._stream_raw_tokens([{"role": "user", "content": "Tell me more"}]))
+
+        self.assertIn("Alex", pitch)
+        self.assertEqual("".join(streamed), "Sure thing, happy to share pricing.")
 
 
 if __name__ == "__main__":

@@ -2,8 +2,8 @@
 Dataset Formatting — AI-11.
 
 Transforms validated training examples into deterministic JSONL format,
-supporting standard instruction-response pairs and standard chat messages schema
-compatible with Hugging Face and Gemma instruction tuning.
+supporting standard instruction-response pairs and OpenAI/Groq chat messages schema
+for LoRA fine-tuning and Groq domain distillation.
 """
 
 from __future__ import annotations

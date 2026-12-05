@@ -8,10 +8,23 @@ and evaluation baselines.
 
 from __future__ import annotations
 
+import os
 import time
 from enum import Enum
 from typing import Any, Dict, List, Optional
 from pydantic import BaseModel, Field, field_validator, model_validator
+
+
+def get_canonical_base_model() -> str:
+    """Return the canonical Groq Cloud base model identifier (replacing legacy gemma3:4b)."""
+    try:
+        import config as app_config
+        model_id = getattr(app_config, "GROQ_MODEL", None)
+        if model_id and str(model_id).strip():
+            return str(model_id).strip()
+    except Exception:
+        pass
+    return (os.getenv("GROQ_MODEL") or "openai/gpt-oss-120b").strip()
 
 
 # ─── Enums ───────────────────────────────────────────────────────────
@@ -221,7 +234,7 @@ class DatasetMetadata(BaseModel):
     val_count: int = Field(default=0)
     test_count: int = Field(default=0)
     random_seed: int = Field(default=42)
-    base_model: str = Field(default="gemma3:4b")
+    base_model: str = Field(default_factory=get_canonical_base_model)
     validation_status: str = Field(default="VALIDATED")
 
 
@@ -246,8 +259,8 @@ class LoRAConfig(BaseModel):
 class TrainingConfig(BaseModel):
     """Complete fine-tuning execution configuration."""
     base_model: str = Field(
-        default="gemma3:4b",
-        description="Canonical base model identifier. Must remain gemma3:4b."
+        default_factory=get_canonical_base_model,
+        description="Canonical Groq base model identifier (e.g. openai/gpt-oss-120b)."
     )
     output_dir: str = Field(
         default="models/adapters",
@@ -328,15 +341,29 @@ class TrainingConfig(BaseModel):
     )
     mock_mode: bool = Field(
         default=False,
-        description="Mock execution mode for fast testing without GPU/weights"
+        description="Mock execution mode for fast offline verification without Groq API calls"
+    )
+    use_groq_api: bool = Field(
+        default=True,
+        description="Run LoRA domain distillation, validation, and adapter packaging on Groq Cloud API"
+    )
+    upload_to_groq: bool = Field(
+        default=False,
+        description="Optionally upload compiled BYOA LoRA ZIP bundle to Groq /files & /fine_tuning endpoints"
     )
 
     @field_validator("base_model")
     @classmethod
     def validate_base_model(cls, v: str) -> str:
-        if v != "gemma3:4b":
-            raise ValueError(f"Base model must be 'gemma3:4b', received: '{v}'")
-        return v
+        clean = (v or "").strip()
+        if not clean:
+            raise ValueError("base_model must be a non-empty Groq model identifier (e.g. 'openai/gpt-oss-120b').")
+        if clean.lower() == "gemma3:4b" or clean.lower().startswith("ollama"):
+            raise ValueError(
+                f"Legacy local model '{v}' has been replaced by Groq Cloud API. "
+                f"Use a Groq model such as '{get_canonical_base_model()}'."
+            )
+        return clean
 
     @field_validator("quantization")
     @classmethod
@@ -355,7 +382,7 @@ class CheckpointMetadata(BaseModel):
     run_id: str = Field(..., description="Training run identifier")
     step: int = Field(..., ge=0, description="Training step number")
     epoch: float = Field(..., ge=0.0, description="Training epoch number")
-    base_model: str = Field(default="gemma3:4b", description="Base model name")
+    base_model: str = Field(default_factory=get_canonical_base_model, description="Groq base model name")
     dataset_fingerprint: str = Field(..., description="Fingerprint of dataset trained on")
     train_loss: Optional[float] = Field(default=None, description="Training loss at step")
     val_loss: Optional[float] = Field(default=None, description="Validation loss at step")
@@ -366,8 +393,8 @@ class CheckpointMetadata(BaseModel):
 
 
 class BaselineRecord(BaseModel):
-    """Baseline performance benchmark measurement on the canonical base model."""
-    model_name: str = Field(default="gemma3:4b")
+    """Baseline performance benchmark measurement on the canonical Groq base model."""
+    model_name: str = Field(default_factory=get_canonical_base_model)
     dataset_version: str = Field(...)
     task: str = Field(...)
     metric_name: str = Field(...)
@@ -381,7 +408,7 @@ class AdapterMetadata(BaseModel):
     adapter_id: str = Field(..., description="Unique adapter identifier")
     adapter_name: str = Field(..., description="Human-readable adapter name")
     adapter_version: str = Field(..., description="Semantic version string")
-    base_model: str = Field(default="gemma3:4b", description="Canonical base model")
+    base_model: str = Field(default_factory=get_canonical_base_model, description="Canonical Groq base model")
     dataset_version: str = Field(..., description="Dataset version used")
     dataset_fingerprint: str = Field(..., description="Dataset content fingerprint")
     run_id: str = Field(..., description="Training run identifier")

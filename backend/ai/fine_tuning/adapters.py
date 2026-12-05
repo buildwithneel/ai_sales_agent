@@ -19,6 +19,7 @@ from ai.fine_tuning.schemas import (
     AdapterMetadata,
     AdapterStatus,
     BaselineRecord,
+    get_canonical_base_model,
 )
 
 
@@ -41,11 +42,14 @@ class AdapterManager:
         adapter_path: str,
         checkpoint_id: Optional[str] = None,
         metrics: Optional[Dict[str, float]] = None,
-        base_model: str = "gemma3:4b",
+        base_model: Optional[str] = None,
     ) -> AdapterMetadata:
-        """Register a freshly trained adapter in EXPERIMENTAL state."""
-        if base_model != "gemma3:4b":
-            raise AdapterError(f"Base model must remain 'gemma3:4b', received '{base_model}'")
+        """Register a freshly trained LoRA adapter targeting Groq Cloud in EXPERIMENTAL state."""
+        resolved_base = (base_model or get_canonical_base_model()).strip()
+        if resolved_base.lower() == "gemma3:4b":
+            raise AdapterError(
+                f"Legacy model 'gemma3:4b' is deprecated; use a Groq model such as '{get_canonical_base_model()}'."
+            )
 
         adapter_dir = Path(adapter_path)
         adapter_dir.mkdir(parents=True, exist_ok=True)
@@ -54,7 +58,7 @@ class AdapterManager:
             adapter_id=adapter_id,
             adapter_name=adapter_name,
             adapter_version=adapter_version,
-            base_model=base_model,
+            base_model=resolved_base,
             dataset_version=dataset_version,
             dataset_fingerprint=dataset_fingerprint,
             run_id=run_id,
@@ -179,10 +183,10 @@ class AdapterManager:
     def rollback(
         self,
         promoted_adapter_id: str,
-        rollback_target: str = "canonical_base_model"
+        rollback_target: str = "canonical_groq_base_model"
     ) -> AdapterMetadata:
         """
-        Roll back a promoted adapter to ARCHIVED, restoring canonical base model status.
+        Roll back a promoted adapter to ARCHIVED, restoring canonical Groq base model status.
         """
         adapter = self.get_adapter(promoted_adapter_id)
         if not adapter:

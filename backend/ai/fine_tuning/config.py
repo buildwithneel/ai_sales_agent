@@ -13,11 +13,16 @@ from pathlib import Path
 from typing import Any, Dict, Optional
 import torch
 
-from ai.fine_tuning.schemas import LoRAConfig, TrainingConfig, TrainingConfigurationError
+from ai.fine_tuning.schemas import (
+    LoRAConfig,
+    TrainingConfig,
+    TrainingConfigurationError,
+    get_canonical_base_model,
+)
 
 
 class HardwareEnvironment:
-    """Detects available hardware capabilities for local training."""
+    """Detects execution environment (Groq Cloud API + optional local PyTorch/CUDA)."""
 
     @staticmethod
     def get_info() -> Dict[str, Any]:
@@ -29,7 +34,16 @@ class HardwareEnvironment:
         if has_cuda and gpu_count > 0:
             total_vram_gb = round(torch.cuda.get_device_properties(0).total_memory / (1024**3), 2)
 
+        from ai.core.key_rotator import parse_api_keys
+        groq_keys = parse_api_keys(
+            env_var_names=("GROQ_API_KEYS", "GROQ_API_KEY"),
+            numbered_prefixes=("GROQ_API_KEY_",),
+        )
+
         return {
+            "groq_api_configured": bool(groq_keys),
+            "groq_key_count": len(groq_keys),
+            "groq_base_model": get_canonical_base_model(),
             "cuda_available": has_cuda,
             "gpu_count": gpu_count,
             "device_name": device_name,
@@ -41,14 +55,16 @@ class HardwareEnvironment:
 def get_default_training_config(
     dataset_version: str = "v1.0.0",
     output_dir: str = "models/adapters",
-    mock_mode: bool = False
+    mock_mode: bool = False,
+    base_model: Optional[str] = None,
+    use_groq_api: bool = True,
+    upload_to_groq: bool = False,
 ) -> TrainingConfig:
     """
-    Generate a safe, validated default training configuration tailored
-    for local training of Gemma 3 4B via LoRA.
+    Generate a validated default LoRA fine-tuning configuration targeting Groq Cloud API.
     """
     return TrainingConfig(
-        base_model="gemma3:4b",
+        base_model=base_model or get_canonical_base_model(),
         output_dir=output_dir,
         dataset_version=dataset_version,
         seed=42,
@@ -74,6 +90,8 @@ def get_default_training_config(
         ),
         quantization="none",
         mock_mode=mock_mode,
+        use_groq_api=use_groq_api,
+        upload_to_groq=upload_to_groq,
     )
 
 

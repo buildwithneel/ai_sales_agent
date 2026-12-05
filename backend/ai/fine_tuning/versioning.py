@@ -10,7 +10,7 @@ from __future__ import annotations
 import hashlib
 import json
 from typing import Any, Dict, List, Optional
-from ai.fine_tuning.schemas import DatasetMetadata, DatasetSplit, TrainingExample
+from ai.fine_tuning.schemas import DatasetMetadata, DatasetSplit, TrainingExample, get_canonical_base_model
 
 
 def canonicalize_example(example: TrainingExample) -> Dict[str, Any]:
@@ -61,13 +61,14 @@ def generate_dataset_metadata(
     examples: List[TrainingExample],
     split: Optional[DatasetSplit] = None,
     seed: int = 42,
-    base_model: str = "gemma3:4b",
+    base_model: Optional[str] = None,
     validation_status: str = "VALIDATED"
 ) -> DatasetMetadata:
     """
     Generate comprehensive audit metadata for a dataset version.
     """
     fingerprint = compute_dataset_fingerprint(examples, dataset_name=dataset_name, seed=seed)
+    resolved_base = base_model or get_canonical_base_model()
 
     task_counts: Dict[str, int] = {}
     source_counts: Dict[str, int] = {}
@@ -94,6 +95,6 @@ def generate_dataset_metadata(
         val_count=val_c,
         test_count=test_c,
         random_seed=seed,
-        base_model=base_model,
+        base_model=resolved_base,
         validation_status=validation_status,
     )

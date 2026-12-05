@@ -10,13 +10,15 @@ from __future__ import annotations
 from typing import Optional
 from pydantic import BaseModel, Field
 
+from ai.fine_tuning.schemas import get_canonical_base_model
+
 
 class EvaluationConfig(BaseModel):
     """Configuration governing evaluation runs and readiness thresholds."""
 
     model_name: str = Field(
-        default="gemma3:4b",
-        description="Canonical base model identifier"
+        default_factory=get_canonical_base_model,
+        description="Canonical Groq base model identifier"
     )
     adapter_path: Optional[str] = Field(
         default=None,
