@@ -1,9 +1,10 @@
 import React, { useState, useEffect } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
-import { Building2, ChevronDown, Check, Settings } from 'lucide-react';
-import { mockWorkspaces, Workspace } from '../../services/mockShellData';
+import { Building2, ChevronDown, Check, Plus, Settings } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import { Tooltip } from '../ui/Tooltip';
+import { useBusiness } from '../../context/BusinessContext';
+import { useI18n } from '../../i18n/i18nContext';
 
 export interface WorkspaceSwitcherProps {
   isCollapsed?: boolean;
@@ -11,8 +12,8 @@ export interface WorkspaceSwitcherProps {
 
 export const WorkspaceSwitcher: React.FC<WorkspaceSwitcherProps> = ({ isCollapsed = false }) => {
   const [isOpen, setIsOpen] = useState(false);
-  const [workspaces, setWorkspaces] = useState<Workspace[]>(mockWorkspaces);
-  const current = workspaces.find((w) => w.isCurrent) || workspaces[0];
+  const { businesses, activeBusiness, setActiveBusinessId } = useBusiness();
+  const { t } = useI18n();
   const navigate = useNavigate();
 
   useEffect(() => {
@@ -26,19 +27,17 @@ export const WorkspaceSwitcher: React.FC<WorkspaceSwitcherProps> = ({ isCollapse
   }, [isOpen]);
 
   const handleSelect = (id: string) => {
-    setWorkspaces((prev) =>
-      prev.map((w) => ({
-        ...w,
-        isCurrent: w.id === id,
-      }))
-    );
+    setActiveBusinessId(id);
     setIsOpen(false);
   };
+
+  const labelName = activeBusiness?.name || t.businessRegistration?.noBusinessCta || 'Register Business';
+  const labelSub = activeBusiness?.industry || t.businessRegistration?.activeWorkspace || 'Workspace';
 
   if (isCollapsed) {
     return (
       <div className="px-2 py-2 flex justify-center">
-        <Tooltip content={`${current.name} (${current.type})`} position="right">
+        <Tooltip content={`${labelName} (${labelSub})`} position="right">
           <button
             type="button"
             onClick={() => setIsOpen(!isOpen)}
@@ -65,8 +64,8 @@ export const WorkspaceSwitcher: React.FC<WorkspaceSwitcherProps> = ({ isCollapse
             <Building2 className="w-4 h-4 text-primary" />
           </div>
           <div className="min-w-0 flex-1">
-            <div className="text-small font-semibold text-foreground truncate">{current.name}</div>
-            <div className="text-caption text-foreground-tertiary truncate">{current.type}</div>
+            <div className="text-small font-semibold text-foreground truncate">{labelName}</div>
+            <div className="text-caption text-foreground-tertiary truncate">{labelSub}</div>
           </div>
         </div>
         <ChevronDown
@@ -79,7 +78,6 @@ export const WorkspaceSwitcher: React.FC<WorkspaceSwitcherProps> = ({ isCollapse
       <AnimatePresence>
         {isOpen && (
           <>
-            {/* Backdrop click dismiss */}
             <div className="fixed inset-0 z-40" onClick={() => setIsOpen(false)} />
 
             <motion.div
@@ -87,31 +85,46 @@ export const WorkspaceSwitcher: React.FC<WorkspaceSwitcherProps> = ({ isCollapse
               animate={{ opacity: 1, y: 0, scale: 1 }}
               exit={{ opacity: 0, y: -6, scale: 0.98 }}
               transition={{ duration: 0.15 }}
-              className="absolute left-3 right-3 top-full mt-1 z-50 bg-surface border border-border-strong rounded-xl shadow-2xl p-1.5 space-y-1"
+              className="absolute left-3 right-3 top-full mt-1 z-50 bg-surface border border-border-strong rounded-xl shadow-2xl p-1.5 space-y-1 min-w-[220px]"
             >
               <div className="px-2.5 py-1 text-[10px] font-mono uppercase font-semibold text-foreground-tertiary">
-                Switch Sales Workspace
+                {t.businessRegistration?.switchWorkspace || 'Switch Business Workspace'}
               </div>
 
-              {workspaces.map((ws) => (
-                <button
-                  key={ws.id}
-                  onClick={() => handleSelect(ws.id)}
-                  className={`w-full flex items-center justify-between px-2.5 py-2 rounded-md text-xs transition-colors text-left ${
-                    ws.isCurrent
-                      ? 'bg-primary-muted text-primary font-semibold'
-                      : 'text-foreground-secondary hover:text-foreground hover:bg-surface-hover'
-                  }`}
-                >
-                  <div className="min-w-0">
-                    <div className="truncate font-medium text-foreground">{ws.name}</div>
-                    <div className="text-[10px] text-foreground-tertiary">{ws.plan} · {ws.type}</div>
-                  </div>
-                  {ws.isCurrent && <Check className="w-3.5 h-3.5 text-primary shrink-0" />}
-                </button>
-              ))}
+              {businesses.map((biz) => {
+                const isCurrent = activeBusiness?.id === biz.id;
+                return (
+                  <button
+                    key={biz.id}
+                    onClick={() => handleSelect(biz.id)}
+                    className={`w-full flex items-center justify-between px-2.5 py-2 rounded-md text-xs transition-colors text-left ${
+                      isCurrent
+                        ? 'bg-primary-muted text-primary font-semibold'
+                        : 'text-foreground-secondary hover:text-foreground hover:bg-surface-hover'
+                    }`}
+                  >
+                    <div className="min-w-0">
+                      <div className="truncate font-medium text-foreground">{biz.name}</div>
+                      <div className="text-[10px] text-foreground-tertiary truncate">
+                        {biz.industry || 'Business'} · {biz.analysis_status}
+                      </div>
+                    </div>
+                    {isCurrent && <Check className="w-3.5 h-3.5 text-primary shrink-0" />}
+                  </button>
+                );
+              })}
 
               <div className="pt-1 border-t border-border-subtle flex flex-col gap-0.5">
+                <button
+                  onClick={() => {
+                    setIsOpen(false);
+                    navigate('/business/onboarding');
+                  }}
+                  className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-md text-xs text-primary hover:bg-primary/10 transition-colors text-left font-medium"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  <span>{t.businessRegistration?.registerAnother || 'Register New Business'}</span>
+                </button>
                 <button
                   onClick={() => {
                     setIsOpen(false);

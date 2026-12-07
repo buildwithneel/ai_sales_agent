@@ -1,9 +1,10 @@
 import React from 'react';
-import { Building2, Globe, MapPin, Users, Briefcase, HelpCircle } from 'lucide-react';
+import { Building2, Globe, MapPin, Mail, Phone } from 'lucide-react';
 import { BusinessBasicsData, CompanySizeTier } from '../../types/onboarding';
 import { Input } from '../ui/Input';
 import { Textarea } from '../ui/Textarea';
 import { Select } from '../ui/Select';
+import { useI18n } from '../../i18n/i18nContext';
 
 export interface Step1BusinessBasicsProps {
   data: BusinessBasicsData;
@@ -46,6 +47,7 @@ export const Step1BusinessBasics: React.FC<Step1BusinessBasicsProps> = ({
   onChange,
   errors,
 }) => {
+  const { t } = useI18n();
   const toggleRegion = (region: string) => {
     const exists = data.operatingRegions.includes(region);
     const updated = exists
@@ -59,10 +61,11 @@ export const Step1BusinessBasics: React.FC<Step1BusinessBasicsProps> = ({
       {/* Step Header */}
       <div className="space-y-1">
         <h3 className="text-h3 font-bold text-foreground tracking-tight">
-          Business Basics & Identity
+          {t.businessRegistration?.step1Title || 'Business Basics & Identity'}
         </h3>
         <p className="text-body text-foreground-secondary leading-relaxed">
-          Teach your sales agent what your company is called, how it is structured, and where it operates.
+          {t.businessRegistration?.step1Subtitle ||
+            'Teach your sales agent what your company is called, how it is structured, and where it operates.'}
         </p>
       </div>
 
@@ -143,6 +146,29 @@ export const Step1BusinessBasics: React.FC<Step1BusinessBasicsProps> = ({
               helperText="Provides geographic context during prospect conversations."
             />
           </div>
+        </div>
+
+        {/* Row 2b: Contact Email & Contact Phone */}
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+          <Input
+            label={t.businessRegistration?.contactEmailLabel || 'Contact Email'}
+            type="email"
+            placeholder={t.businessRegistration?.contactEmailPlaceholder || 'sales@yourcompany.com'}
+            leftIcon={<Mail className="w-4 h-4 text-foreground-tertiary" />}
+            value={data.contactEmail || ''}
+            onChange={(e) => onChange({ contactEmail: e.target.value })}
+            error={errors.contactEmail}
+          />
+
+          <Input
+            label={t.businessRegistration?.contactPhoneLabel || 'Contact Phone'}
+            type="tel"
+            placeholder={t.businessRegistration?.contactPhonePlaceholder || '+91 98765 43210'}
+            leftIcon={<Phone className="w-4 h-4 text-foreground-tertiary" />}
+            value={data.contactPhone || ''}
+            onChange={(e) => onChange({ contactPhone: e.target.value })}
+            error={errors.contactPhone}
+          />
         </div>
 
         {/* Row 3: Company Size */}

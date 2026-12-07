@@ -1,11 +1,18 @@
-import React, { useState, useMemo, useEffect } from 'react';
+import React, { useState, useMemo, useEffect, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { mockDashboardData, DashboardData, AICallSnapshotData } from '../data/dashboard';
+import {
+  DashboardData,
+  AICallSnapshotData,
+  PipelineSnapshotMetric,
+  SalesFunnelStage,
+  NextBestActionData,
+} from '../data/dashboard';
 import { DashboardHeader } from '../components/dashboard/DashboardHeader';
+import { BusinessWorkspaceCard } from '../components/dashboard/BusinessWorkspaceCard';
 import { PipelineSnapshot } from '../components/dashboard/PipelineSnapshot';
 import { PriorityOpportunities } from '../components/dashboard/PriorityOpportunities';
 import { NextBestAction } from '../components/dashboard/NextBestAction';
-import { BuyingSignals } from '../components/dashboard/BuyingSignals';
+import { BuyingSignals, BuyingSignalItem } from '../components/dashboard/BuyingSignals';
 import { FollowUpQueue } from '../components/dashboard/FollowUpQueue';
 import { SalesFunnel } from '../components/dashboard/SalesFunnel';
 import { AICallSnapshot } from '../components/dashboard/AICallSnapshot';
@@ -13,256 +20,340 @@ import { RecentActivity } from '../components/dashboard/RecentActivity';
 import { CardSkeleton, MetricSkeleton } from '../components/feedback/Skeleton';
 import { EmptyState } from '../components/feedback/EmptyState';
 import { ErrorState } from '../components/feedback/ErrorState';
-import { Zap, Activity } from 'lucide-react';
+import { Zap, Activity, Compass } from 'lucide-react';
 import { useI18n } from '../i18n/i18nContext';
-import { toast } from 'sonner';
-import { BuyingSignalItem } from '../components/dashboard/BuyingSignals';
-import { formatExecutiveTakeaway } from '../utils/summaryUtils';
+import { useAuth } from '../context/AuthContext';
+import { useBusiness } from '../context/BusinessContext';
+import { Button } from '../components/ui/Button';
+import { Opportunity } from '../types/sales';
+import { BackendLead } from '../services/dataBackboneService';
+
+const API_BASE = (import.meta.env.VITE_API_URL as string) || 'http://localhost:8000';
+
+function buildEmptyDashboard(businessName: string, industry: string, description: string): DashboardData {
+  const emptyMetrics: PipelineSnapshotMetric[] = [
+    {
+      id: 'metric-signals',
+      label: 'Discovered Accounts',
+      value: '0',
+      trend: 'neutral',
+      trendValue: 'Live DB',
+      context: 'Total leads in active workspace',
+    },
+    {
+      id: 'metric-high-intent',
+      label: 'High-Intent Leads',
+      value: '0',
+      trend: 'neutral',
+      trendValue: 'Score ≥ 80',
+      context: 'Accounts ready for outreach',
+      isAccent: true,
+    },
+    {
+      id: 'metric-ai-calls',
+      label: 'AI Calls Executed',
+      value: '0',
+      trend: 'neutral',
+      trendValue: 'Voice Agent',
+      context: 'Completed outbound calls',
+    },
+    {
+      id: 'metric-pipeline-value',
+      label: 'Qualified Opportunities',
+      value: '0',
+      trend: 'neutral',
+      trendValue: 'Conversion',
+      context: 'Qualified & meeting booked',
+    },
+  ];
+
+  const emptyFunnel: SalesFunnelStage[] = [
+    { id: 'f-1', name: 'Discovered', count: 0, conversionRate: '0%', value: '0 accounts' },
+    { id: 'f-2', name: 'Contacted', count: 0, conversionRate: '0%', value: '0 calls' },
+    { id: 'f-3', name: 'Interested', count: 0, conversionRate: '0%', value: '0 qualified' },
+    { id: 'f-4', name: 'Meeting Booked', count: 0, conversionRate: '0%', value: '0 meetings' },
+  ];
+
+  const defaultAction: NextBestActionData = {
+    opportunityId: '',
+    companyName: businessName,
+    industry: industry || 'B2B Sales',
+    contactName: 'Lead Discovery',
+    contactRole: 'Target Buyer',
+    intentScore: 0,
+    scoreDelta: 0,
+    urgentReason: 'Discover matching target accounts for your registered business profile to populate your outreach queue.',
+    suggestedOpeningHook: `Hi, reaching out from ${businessName}...`,
+    primaryActionLabel: 'Discover Leads',
+    primaryActionType: 'call',
+    signalPlatform: 'Workspace Setup',
+    signalDiscoveredAt: 'Now',
+    estimatedValue: '—',
+  };
+
+  const defaultCall: AICallSnapshotData = {
+    id: 'none',
+    opportunityId: '',
+    companyName: businessName,
+    contactName: 'No calls recorded yet',
+    contactRole: 'Launch a call from Leads or AI Calling',
+    duration: '0m 00s',
+    completedAt: '—',
+    telephonyStatus: 'Standby',
+    latencyMs: 0,
+    sentimentScore: 0,
+    qualificationStatus: 'NEEDS_FOLLOW_UP',
+    qualificationCriteria: {
+      budget: false,
+      authority: false,
+      need: false,
+      timeline: false,
+    },
+    keyTakeaway: 'No AI voice calls have been recorded for this business workspace yet.',
+    primaryObjection: '—',
+    recommendedNextStep: 'Discover leads and place your first AI outbound call.',
+  };
+
+  return {
+    workspace: {
+      name: businessName,
+      division: industry || 'Active Workspace',
+      shiftBriefing: description || 'Live business workspace connected to backend database.',
+    },
+    metrics: emptyMetrics,
+    nextBestAction: defaultAction,
+    priorityOpportunities: [],
+    funnelStages: emptyFunnel,
+    recentAICall: defaultCall,
+    urgentFollowUps: [],
+    recentActivities: [],
+  };
+}
+
+function mapLeadToOpportunity(lead: BackendLead): Opportunity {
+  const score = Math.round(lead.intent_score ?? 65);
+  const statusMap: Record<string, Opportunity['salesStatus']> = {
+    new: score >= 80 ? 'high-intent' : 'discovered',
+    contacted: 'contacted',
+    qualified: 'qualified',
+    interested: 'interested',
+    meeting_booked: 'meeting',
+    follow_up: 'follow-up',
+  };
+  return {
+    id: lead.id,
+    companyName: lead.company_name,
+    industry: lead.industry || 'B2B',
+    requirement: lead.requirement || 'Evaluating outbound solution fit',
+    location: lead.location || 'Remote',
+    intentScore: score,
+    intentLevel: score >= 80 ? 'high' : score >= 50 ? 'medium' : 'low',
+    buyingSignals: [
+      {
+        id: `sig-${lead.id}`,
+        type: lead.source || 'Lead Record',
+        description: lead.requirement || 'Matched workspace target criteria',
+        timestamp: new Date(lead.created_at).toLocaleDateString(),
+        impactScore: score,
+      },
+    ],
+    signalSource: {
+      platform: lead.source || 'Database',
+      discoveredAt: new Date(lead.created_at).toLocaleDateString(),
+      originalRequirement: lead.requirement || '',
+      sourceUrl: lead.source_url || undefined,
+    },
+    salesStatus: statusMap[(lead.status || '').toLowerCase()] || 'discovered',
+    estimatedValue: '—',
+    contactName: lead.contact_name || undefined,
+    callReady: Boolean(lead.contact_phone),
+  };
+}
 
 export const Dashboard: React.FC = () => {
   const { t } = useI18n();
-  const [data, setData] = useState<DashboardData>(mockDashboardData);
+  const { token } = useAuth();
+  const {
+    businesses,
+    activeBusiness,
+    loading: bizLoading,
+    setActiveBusinessId,
+    retryAnalysis,
+  } = useBusiness();
+  const navigate = useNavigate();
+
+  const [data, setData] = useState<DashboardData>(() =>
+    buildEmptyDashboard('Sales Workspace', 'Active Workspace', '')
+  );
   const [activeFilter, setActiveFilter] = useState<string>('all');
   const [viewState, setViewState] = useState<'normal' | 'loading' | 'empty' | 'error'>('normal');
   const [rightFeedTab, setRightFeedTab] = useState<'signals' | 'activity'>('signals');
-  const [isScanning, setIsScanning] = useState(false);
-  const [liveSignals, setLiveSignals] = useState<BuyingSignalItem[]>([
-    {
-      id: 'bs-101',
-      opportunityId: 'opp-101',
-      companyName: 'Razorpay',
-      type: 'Hiring Surge',
-      description: 'Hiring 5 Outbound SDRs & Head of Sales Ops; legacy dialer contract renewal in 45 days.',
-      timestamp: '42m ago',
-      impactScore: 95,
-    },
-    {
-      id: 'bs-102',
-      opportunityId: 'opp-102',
-      companyName: 'Freshworks',
-      type: 'Tech Migration',
-      description: 'Legacy telephony provider decommissioned; evaluating sub-50ms AI voice calling API.',
-      timestamp: '1h ago',
-      impactScore: 92,
-    },
-    {
-      id: 'bs-103',
-      opportunityId: 'opp-103',
-      companyName: 'PharmEasy',
-      type: 'Growth Capital',
-      description: 'Series-D ₹200 Cr round closed; evaluating compliance-grade outbound AI voice qualification.',
-      timestamp: '3h ago',
-      impactScore: 91,
-    },
-    {
-      id: 'bs-104',
-      opportunityId: 'opp-104',
-      companyName: 'Delhivery',
-      type: 'Intent Surge',
-      description: 'Category comparison surge logged on G2 matrix; multi-touch distribution hub evaluation.',
-      timestamp: '5h ago',
-      impactScore: 86,
-    },
-  ]);
-  const navigate = useNavigate();
+  const [liveSignals, setLiveSignals] = useState<BuyingSignalItem[]>([]);
 
-  // Load and synchronize actual past AI voice agent call from localStorage and database
-  useEffect(() => {
-    // 1. Check local storage for actual completed call session or snapshot
+  const loadWorkspaceData = useCallback(async () => {
+    if (!activeBusiness || !token) return;
+
+    const base = buildEmptyDashboard(
+      activeBusiness.name,
+      activeBusiness.industry || t.businessRegistration?.activeWorkspace || 'Active Workspace',
+      activeBusiness.description || activeBusiness.location || ''
+    );
+
+    const headers: HeadersInit = {
+      Authorization: `Bearer ${token}`,
+    };
+
     try {
-      const savedSnapshot = localStorage.getItem('vidur_latest_ai_call_snapshot');
-      if (savedSnapshot) {
-        const parsed = JSON.parse(savedSnapshot);
-        if (parsed && parsed.companyName) {
-          setData((prev) => ({
-            ...prev,
-            recentAICall: parsed
+      const [leadsRes, metricsRes, latestCallRes] = await Promise.all([
+        fetch(
+          `${API_BASE}/api/leads?business_id=${encodeURIComponent(activeBusiness.id)}&page=1&page_size=50`,
+          { headers }
+        ),
+        fetch(`${API_BASE}/api/analytics/metrics?date_range=30d`, { headers }),
+        fetch(`${API_BASE}/api/calls/latest`, { headers }),
+      ]);
+
+      let opportunities: Opportunity[] = [];
+      if (leadsRes.ok) {
+        const leadsJson = await leadsRes.json();
+        const items: BackendLead[] = Array.isArray(leadsJson?.items) ? leadsJson.items : [];
+        opportunities = items.map(mapLeadToOpportunity);
+      }
+
+      const signalsFromLeads: BuyingSignalItem[] = opportunities.slice(0, 6).map((opp) => ({
+        id: `bs-${opp.id}`,
+        opportunityId: opp.id,
+        companyName: opp.companyName,
+        type: opp.signalSource.platform,
+        description: opp.requirement,
+        timestamp: opp.signalSource.discoveredAt,
+        impactScore: opp.intentScore,
+      }));
+      setLiveSignals(signalsFromLeads);
+
+      if (metricsRes.ok) {
+        const mJson = await metricsRes.json();
+        const discovered = Number(mJson?.discoveredCount ?? opportunities.length);
+        const contacted = Number(mJson?.contactedCount ?? 0);
+        const interested = Number(mJson?.interestedCount ?? 0);
+        const converted = Number(mJson?.convertedCount ?? 0);
+        const totalCalls = Number(mJson?.callPerformance?.totalCalls ?? 0);
+        const highIntent = opportunities.filter((o) => o.intentScore >= 80).length;
+
+        base.metrics = [
+          {
+            id: 'metric-signals',
+            label: 'Discovered Accounts',
+            value: String(discovered),
+            trend: discovered > 0 ? 'up' : 'neutral',
+            trendValue: 'Live DB',
+            context: 'Leads linked to your businesses',
+          },
+          {
+            id: 'metric-high-intent',
+            label: 'High-Intent Leads',
+            value: String(highIntent),
+            trend: highIntent > 0 ? 'up' : 'neutral',
+            trendValue: 'Score ≥ 80',
+            context: 'Ready for outbound action',
+            isAccent: true,
+          },
+          {
+            id: 'metric-ai-calls',
+            label: 'AI Calls Executed',
+            value: String(totalCalls),
+            trend: totalCalls > 0 ? 'up' : 'neutral',
+            trendValue: `${mJson?.callPerformance?.qualificationRate ?? 0}% qual`,
+            context: 'Completed AI voice calls',
+          },
+          {
+            id: 'metric-pipeline-value',
+            label: 'Qualified & Meetings',
+            value: String(interested + converted),
+            trend: interested + converted > 0 ? 'up' : 'neutral',
+            trendValue: `${mJson?.conversionRate ?? 0}% conv`,
+            context: 'Pipeline conversions',
+          },
+        ];
+
+        if (Array.isArray(mJson?.funnelStages) && mJson.funnelStages.length > 0) {
+          base.funnelStages = mJson.funnelStages.map((s: any, idx: number) => ({
+            id: `f-${idx + 1}`,
+            name: s.label || s.stage || `Stage ${idx + 1}`,
+            count: Number(s.count ?? 0),
+            conversionRate: `${s.conversionRate ?? 0}%`,
+            value: `${s.count ?? 0} accounts`,
           }));
-        }
-      } else {
-        const savedCall = localStorage.getItem('vidur_latest_completed_call');
-        if (savedCall) {
-          const parsed = JSON.parse(savedCall);
-          if (parsed && parsed.companyName) {
-            const durationSec = typeof parsed.duration === 'number' ? parsed.duration : 148;
-            const mins = Math.floor(durationSec / 60);
-            const secs = durationSec % 60;
-            const snapshotData: AICallSnapshotData = {
-              id: parsed.callId || 'call-snap-razorpay',
-              opportunityId: parsed.leadId || 'opp-101',
-              companyName: parsed.companyName,
-              contactName: parsed.contactName || 'Executive Lead',
-              contactRole: parsed.contactRole || 'Director of Operations',
-              duration: `${mins}m ${secs.toString().padStart(2, '0')}s`,
-              completedAt: 'Just now',
-              telephonyStatus: 'Completed (SIP 38ms)',
-              latencyMs: 38,
-              sentimentScore: 94,
-              qualificationStatus: 'QUALIFIED',
-              qualificationCriteria: {
-                budget: true,
-                authority: true,
-                need: true,
-                timeline: true,
-              },
-              keyTakeaway: formatExecutiveTakeaway(parsed.summary) || `Autonomous call completed with ${parsed.contactName || 'prospect'}. Commercial cadence confirmed.`,
-              primaryObjection: 'Inquired on Tier-2 regional network latency and Salesforce bidirectional sync reliability.',
-              recommendedNextStep: 'Send calendar invitation and technical architecture memo.',
-            };
-            setData((prev) => ({
-              ...prev,
-              recentAICall: snapshotData
-            }));
-          }
+        } else {
+          base.funnelStages = [
+            { id: 'f-1', name: 'Discovered', count: discovered, conversionRate: '100%', value: `${discovered} accounts` },
+            { id: 'f-2', name: 'Contacted', count: contacted, conversionRate: discovered ? `${Math.round((contacted / discovered) * 100)}%` : '0%', value: `${contacted} calls` },
+            { id: 'f-3', name: 'Interested', count: interested, conversionRate: contacted ? `${Math.round((interested / contacted) * 100)}%` : '0%', value: `${interested} qualified` },
+            { id: 'f-4', name: 'Converted', count: converted, conversionRate: interested ? `${Math.round((converted / interested) * 100)}%` : '0%', value: `${converted} meetings` },
+          ];
         }
       }
-    } catch (err) {
-      console.error('Error reading saved call snapshot:', err);
-    }
 
-    // 2. Fetch authentic database call from backend
-    const fetchLatestCall = async () => {
-      try {
-        const res = await fetch('http://localhost:8000/api/calls/latest');
-        if (res.ok) {
-          const json = await res.json();
-          if (json.call && json.call.companyName) {
-            setData((prev) => ({
-              ...prev,
-              recentAICall: json.call
-            }));
-            try {
-              localStorage.setItem('vidur_latest_ai_call_snapshot', JSON.stringify(json.call));
-            } catch {}
-          }
+      if (opportunities.length > 0) {
+        const top = opportunities[0];
+        base.nextBestAction = {
+          opportunityId: top.id,
+          companyName: top.companyName,
+          industry: top.industry,
+          contactName: top.contactName || 'Decision Maker',
+          contactRole: top.contactRole || 'Executive Contact',
+          intentScore: top.intentScore,
+          scoreDelta: 0,
+          urgentReason: top.requirement || 'Lead ready for autonomous qualification.',
+          suggestedOpeningHook: `Hi ${top.contactName || 'there'}, calling from ${activeBusiness.name}...`,
+          primaryActionLabel: 'Dispatch AI Voice Call',
+          primaryActionType: 'call',
+          signalPlatform: top.signalSource.platform,
+          signalDiscoveredAt: top.signalSource.discoveredAt,
+          estimatedValue: top.estimatedValue,
+        };
+      }
+
+      if (latestCallRes.ok) {
+        const callJson = await latestCallRes.json();
+        if (callJson?.call && callJson.call.companyName) {
+          base.recentAICall = callJson.call;
         }
-      } catch (err) {
-        // Backend offline or unreachable
       }
-    };
-    fetchLatestCall();
 
-    // 3. Listen to live call completion events from AICalling.tsx
-    const handleCallCompleted = (evt: any) => {
-      if (evt.detail && evt.detail.companyName) {
-        setData((prev) => ({
-          ...prev,
-          recentAICall: evt.detail
-        }));
-      } else {
-        fetchLatestCall();
-      }
-    };
-    window.addEventListener('vidur_latest_call_updated', handleCallCompleted);
-    window.addEventListener('vidur_call_completed', handleCallCompleted);
-
-    return () => {
-      window.removeEventListener('vidur_latest_call_updated', handleCallCompleted);
-      window.removeEventListener('vidur_call_completed', handleCallCompleted);
-    };
-  }, []);
-
-  // Instant signal scan execution
-  const handleInstantScan = () => {
-    if (isScanning) return;
-    setIsScanning(true);
-    toast.loading('Autonomous agent scanning 42 live B2B feeds for buying triggers...', { id: 'scan-signals' });
-
-    setTimeout(() => {
-      setIsScanning(false);
-
-      // Create new fresh buying signals
-      const scanTimestamp = 'Just now';
-      const newSignals: BuyingSignalItem[] = [
+      base.priorityOpportunities = opportunities;
+      base.recentActivities = [
         {
-          id: `bs-scanned-${Date.now()}-1`,
-          opportunityId: 'opp-106',
-          companyName: 'Zerodha Tech',
-          type: 'API Telemetry Spike',
-          description: 'Sandbox testing logged 45+ simulated voice calls in last 30 minutes.',
-          timestamp: scanTimestamp,
-          impactScore: 97,
-        },
-        {
-          id: `bs-scanned-${Date.now()}-2`,
-          opportunityId: 'opp-107',
-          companyName: 'Pine Labs',
-          type: 'Retail Expansion',
-          description: 'Merchant acquisition team launched Tier-2 regional POS outreach.',
-          timestamp: scanTimestamp,
-          impactScore: 94,
-        },
-        {
-          id: `bs-scanned-${Date.now()}-3`,
-          opportunityId: 'opp-108',
-          companyName: 'Meesho Marketplace',
-          type: 'Supplier Surge',
-          description: '50,000 new marketplace sellers registered; outbound activation required.',
-          timestamp: scanTimestamp,
-          impactScore: 91,
+          id: `act-biz-${activeBusiness.id}`,
+          timestamp: new Date(activeBusiness.created_at).toLocaleDateString(),
+          title: `Registered ${activeBusiness.name}`,
+          description: `AI analysis status: ${activeBusiness.analysis_status}`,
+          category: 'status',
+          status: activeBusiness.analysis_status,
         },
       ];
 
-      setLiveSignals((prev) => [...newSignals, ...prev]);
+      setData(base);
+    } catch {
+      setData(base);
+    }
+  }, [activeBusiness, token, t]);
 
-      // Update data metrics and activities
-      setData((prev) => {
-        const updatedMetrics = prev.metrics.map((m) => {
-          if (m.id === 'metric-signals') {
-            const currentVal = parseInt(m.value) || 142;
-            return {
-              ...m,
-              value: String(currentVal + 3),
-              trendValue: '+17% surge today',
-            };
-          }
-          if (m.id === 'metric-high-intent') {
-            const currentVal = parseInt(m.value) || 18;
-            return {
-              ...m,
-              value: String(currentVal + 1),
-            };
-          }
-          return m;
-        });
+  useEffect(() => {
+    if (activeBusiness && token) {
+      loadWorkspaceData();
+    }
+  }, [activeBusiness, token, loadWorkspaceData]);
 
-        const newActivity = {
-          id: `act-scan-${Date.now()}`,
-          timestamp: 'Just now',
-          title: 'Buying Signals Scan Completed',
-          description: 'Scanned 42 B2B feeds; 3 high-impact buying signals ingested into pipeline.',
-          category: 'signal' as const,
-          status: 'Score 97',
-        };
-
-        return {
-          ...prev,
-          metrics: updatedMetrics,
-          recentActivities: [newActivity, ...prev.recentActivities],
-        };
-      });
-
-      // Switch tab to signals so user immediately sees newly discovered signals
-      setRightFeedTab('signals');
-
-      if (viewState === 'empty') {
-        setViewState('normal');
-      }
-
-      toast.success('Live Buying Signals Ingested!', {
-        id: 'scan-signals',
-        description: 'Captured 3 fresh buyer intent triggers across 42 B2B feeds. Pipeline refreshed.',
-        duration: 4000,
-      });
-    }, 1200);
-  };
-
-  // Dynamic filter counts
   const filterCounts = useMemo(() => {
     return {
       all: data.priorityOpportunities.length,
       callReady: data.priorityOpportunities.filter(
-        (opp) => opp.callReady || opp.salesStatus === 'high-intent' || opp.salesStatus === 'qualified' || opp.salesStatus === 'meeting'
+        (opp) =>
+          opp.callReady ||
+          opp.salesStatus === 'high-intent' ||
+          opp.salesStatus === 'qualified' ||
+          opp.salesStatus === 'meeting'
       ).length,
       followup: data.priorityOpportunities.filter(
         (opp) => Boolean(opp.followUpDue) || opp.salesStatus === 'follow-up' || opp.salesStatus === 'contacted'
@@ -270,11 +361,15 @@ export const Dashboard: React.FC = () => {
     };
   }, [data.priorityOpportunities]);
 
-  // Filtered opportunities based on header selection
   const displayedOpportunities = useMemo(() => {
     return data.priorityOpportunities.filter((opp) => {
       if (activeFilter === 'call-ready') {
-        return opp.callReady || opp.salesStatus === 'high-intent' || opp.salesStatus === 'qualified' || opp.salesStatus === 'meeting';
+        return (
+          opp.callReady ||
+          opp.salesStatus === 'high-intent' ||
+          opp.salesStatus === 'qualified' ||
+          opp.salesStatus === 'meeting'
+        );
       }
       if (activeFilter === 'needs-followup') {
         return Boolean(opp.followUpDue) || opp.salesStatus === 'follow-up' || opp.salesStatus === 'contacted';
@@ -283,183 +378,100 @@ export const Dashboard: React.FC = () => {
     });
   }, [data.priorityOpportunities, activeFilter]);
 
-  // Dynamically tailor Next Best Action based on the selected filter
-  const currentNextBestAction = useMemo(() => {
-    if (activeFilter === 'call-ready') {
-      const topCall = data.priorityOpportunities.find(
-        (opp) => opp.callReady || opp.salesStatus === 'high-intent' || opp.salesStatus === 'qualified'
-      );
-      if (topCall) {
-        return {
-          opportunityId: topCall.id,
-          companyName: topCall.companyName,
-          industry: topCall.industry,
-          contactName: topCall.contactName || 'Decision Maker',
-          contactRole: topCall.contactRole || 'Executive Lead',
-          intentScore: topCall.intentScore,
-          scoreDelta: 14,
-          urgentReason: `Verified telephony & buying signals detected. Ready for immediate autonomous AI voice qualification.`,
-          suggestedOpeningHook: `Calling regarding ${topCall.requirement.toLowerCase()}...`,
-          primaryActionLabel: 'Dispatch AI Voice Call',
-          primaryActionType: 'call' as const,
-          signalPlatform: topCall.signalSource?.platform || 'Voice Gateway',
-          signalDiscoveredAt: topCall.signalSource?.discoveredAt || 'Active',
-          estimatedValue: topCall.estimatedValue,
-        };
-      }
-    } else if (activeFilter === 'needs-followup') {
-      const topFollowup = data.priorityOpportunities.find(
-        (opp) => Boolean(opp.followUpDue) || opp.salesStatus === 'follow-up'
-      );
-      if (topFollowup) {
-        return {
-          opportunityId: topFollowup.id,
-          companyName: topFollowup.companyName,
-          industry: topFollowup.industry,
-          contactName: topFollowup.contactName || 'Primary Contact',
-          contactRole: topFollowup.contactRole || 'Key Stakeholder',
-          intentScore: topFollowup.intentScore,
-          scoreDelta: 9,
-          urgentReason: `${topFollowup.followUpDue || 'Due today'}: ${topFollowup.followUpTask || 'Scheduled touchpoint required'}`,
-          suggestedOpeningHook: `Following up on our previous outbound discussions...`,
-          primaryActionLabel: 'Execute Follow-up',
-          primaryActionType: 'email' as const,
-          signalPlatform: 'CRM Cadence Sync',
-          signalDiscoveredAt: topFollowup.followUpDue || 'Due now',
-          estimatedValue: topFollowup.estimatedValue,
-        };
-      }
-    }
-    return data.nextBestAction;
-  }, [activeFilter, data]);
+  if (bizLoading && !activeBusiness) {
+    return (
+      <div className="space-y-6 pb-8">
+        <CardSkeleton className="h-32 w-full" />
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3.5">
+          {[1, 2, 3, 4].map((i) => (
+            <MetricSkeleton key={i} />
+          ))}
+        </div>
+      </div>
+    );
+  }
 
-  // Dynamically accent metrics in PipelineSnapshot according to filter
-  const dynamicMetrics = useMemo(() => {
-    return data.metrics.map((metric) => {
-      if (activeFilter === 'call-ready') {
-        return {
-          ...metric,
-          isAccent: metric.id === 'metric-ai-calls',
-        };
-      }
-      if (activeFilter === 'needs-followup') {
-        return {
-          ...metric,
-          isAccent: metric.id === 'metric-pipeline-value',
-        };
-      }
-      return {
-        ...metric,
-        isAccent: metric.id === 'metric-high-intent',
-      };
-    });
-  }, [data.metrics, activeFilter]);
+  if (!activeBusiness) {
+    return (
+      <div className="max-w-3xl mx-auto py-12">
+        <EmptyState
+          title={t.businessRegistration?.noBusinessTitle || 'No Business Registered Yet'}
+          description={
+            t.businessRegistration?.noBusinessDesc ||
+            'Register your business profile so Vidur can analyze your market, build your Ideal Customer Profile, and unlock your live sales dashboard.'
+          }
+          actionLabel={t.businessRegistration?.noBusinessCta || 'Register Your Business'}
+          onAction={() => navigate('/business/onboarding')}
+        />
+      </div>
+    );
+  }
 
   return (
     <div className="space-y-6 select-none pb-8">
-      {/* DASHBOARD HEADER */}
       <DashboardHeader
-        workspaceName={data.workspace.name}
-        division={data.workspace.division}
-        shiftBriefing={data.workspace.shiftBriefing}
+        workspaceName={activeBusiness.name}
+        division={activeBusiness.industry || t.businessRegistration?.activeWorkspace || 'Active Workspace'}
+        shiftBriefing={activeBusiness.description || activeBusiness.location || ''}
         activeFilter={activeFilter}
         onFilterChange={setActiveFilter}
         counts={filterCounts}
-        onInstantScan={handleInstantScan}
-        isScanning={isScanning}
+        onInstantScan={() => navigate('/leads/discover')}
+        isScanning={false}
       />
 
-      {/* VIEW STATE 1: LOADING SKELETON */}
-      {viewState === 'loading' && (
-        <div className="space-y-6">
-          <CardSkeleton className="h-32 w-full" />
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3.5">
-            {[1, 2, 3, 4].map((i) => (
-              <MetricSkeleton key={i} />
-            ))}
-          </div>
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-            <div className="lg:col-span-8 space-y-6">
-              <CardSkeleton className="h-96 w-full" />
-              <CardSkeleton className="h-44 w-full" />
-            </div>
-            <div className="lg:col-span-4 space-y-6">
-              <CardSkeleton className="h-64 w-full" />
-              <CardSkeleton className="h-64 w-full" />
-            </div>
-          </div>
-        </div>
-      )}
+      {/* ACTIVE REGISTERED BUSINESS & AI ANALYSIS STATUS */}
+      <BusinessWorkspaceCard
+        business={activeBusiness}
+        businesses={businesses}
+        onSelectBusiness={setActiveBusinessId}
+        onRetryAnalysis={retryAnalysis}
+      />
 
-      {/* VIEW STATE 2: ERROR STATE */}
       {viewState === 'error' && (
         <ErrorState
-          title="Telemetry Signal Stream Disrupted"
-          message="Could not establish real-time connection with Vidur Voice Gateway and signal ingestion engine. Showing offline snapshot."
-          onRetry={() => setViewState('normal')}
-          className="my-10"
+          title="Telemetry Stream Unavailable"
+          message="Could not load live pipeline metrics."
+          onRetry={() => {
+            setViewState('normal');
+            loadWorkspaceData();
+          }}
         />
       )}
 
-      {/* VIEW STATE 3: EMPTY QUEUE STATE */}
-      {viewState === 'empty' && (
-        <EmptyState
-          title="All Priority Opportunities Cleared"
-          description="Your sales team has executed all high-intent opportunities for today. Autonomous agents are scanning 42 web feeds for new triggers."
-          actionLabel="Run Signal Discovery Scan"
-          onAction={handleInstantScan}
-          className="my-10"
-        />
-      )}
-
-      {/* VIEW STATE 4: NORMAL DASHBOARD WORKBENCH */}
       {viewState === 'normal' && (
         <>
-          {/* REVENUE COMMAND CENTER DASHBOARD ENTRY POINT */}
-          <div
-            onClick={() => navigate('/command-center')}
-            className="p-4 rounded-xl bg-surface-0 border border-thistle/30 hover:border-thistle/60 transition-all cursor-pointer flex flex-col sm:flex-row sm:items-center justify-between gap-3 group relative overflow-hidden shadow-xs"
-          >
-            {/* Left accent stripe matching UI color and flush with container edge */}
-            <div className="absolute top-0 left-0 bottom-0 w-1 bg-thistle group-hover:bg-babyPink transition-colors" />
+          <PipelineSnapshot metrics={data.metrics} />
 
-            <div className="flex items-center gap-3 pl-3">
-              <div className="w-9 h-9 rounded-lg bg-thistle/10 border border-thistle/30 text-thistle flex items-center justify-center shrink-0 group-hover:bg-thistle/20 transition-all">
-                <Activity className="w-5 h-5 group-hover:scale-110 transition-transform" />
-              </div>
-              <div>
-                <div className="text-small font-bold text-foreground flex items-center gap-2 group-hover:text-thistle transition-colors">
-                  <span>{t.dashboard?.commandCenterBanner || 'Revenue Command Center • 7 Opportunities & 4 Urgent Actions Pending'}</span>
-                </div>
-                <div className="text-caption text-foreground-tertiary">
-                  {t.dashboard?.commandCenterSub || '₹1.54 Cr Active Pipeline Value • 88% Automated Voice Qualification Rating'}
-                </div>
+          {data.priorityOpportunities.length === 0 && (
+            <div className="p-4 rounded-xl bg-surface-1 border border-border-default flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <p className="text-xs text-foreground-secondary">
+                {t.businessRegistration?.emptyLeadsNotice ||
+                  'No leads or calls recorded for this business yet. Discover leads or launch an outreach campaign to see live pipeline metrics.'}
+              </p>
+              <div className="flex items-center gap-2 shrink-0">
+                <Button
+                  variant="primary"
+                  size="sm"
+                  onClick={() => navigate('/leads/discover')}
+                  leftIcon={<Compass className="w-3.5 h-3.5" />}
+                >
+                  {t.navigation?.discoverSignals || 'Discover Leads'}
+                </Button>
               </div>
             </div>
+          )}
 
-            <button
-              type="button"
-              className="px-3.5 py-1.5 text-xs font-semibold text-white bg-thistle hover:bg-thistle/90 rounded-lg transition-colors shrink-0 self-start sm:self-auto cursor-pointer shadow-xs"
-            >
-              {t.dashboard?.openCommandCenter || 'Open Revenue Command Center →'}
-            </button>
-          </div>
+          {data.priorityOpportunities.length > 0 && (
+            <NextBestAction
+              data={data.nextBestAction}
+              onDispatchCall={() => navigate('/calls')}
+              onPreviewBrief={(id) => navigate(`/leads/${id}`)}
+            />
+          )}
 
-          {/* SECTION 1: NEXT BEST ACTION (HERO PRIORITY 1) */}
-          <NextBestAction
-            data={currentNextBestAction}
-            onDispatchCall={() => navigate('/calls')}
-            onPreviewBrief={(id) => navigate(`/leads/${id}`)}
-          />
-
-          {/* SECTION 2: OPERATIONAL METRICS STRIP (FULL WIDTH) */}
-          <PipelineSnapshot metrics={dynamicMetrics} />
-
-          {/* SECTION 3: ASYMMETRICAL 65/35 WORKBENCH COMPOSITION */}
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-            {/* LEFT COLUMN: PRIORITY OPPORTUNITIES QUEUE & FUNNEL (65% width on desktop) */}
             <div className="lg:col-span-8 space-y-6">
-              {/* PRIMARY VISUAL FOCUS: PRIORITY OPPORTUNITIES QUEUE */}
               <PriorityOpportunities
                 opportunities={displayedOpportunities}
                 onCallOpportunity={() => navigate('/calls')}
@@ -468,22 +480,17 @@ export const Dashboard: React.FC = () => {
                 totalCounts={filterCounts}
               />
 
-              {/* SALES FUNNEL VELOCITY TRACKER */}
               <SalesFunnel stages={data.funnelStages} />
             </div>
 
-            {/* RIGHT COLUMN: COMMITMENTS, AGENT CALL & INTELLIGENCE (35% width on desktop) */}
             <div className="lg:col-span-4 space-y-6">
-              {/* FOLLOW-UP EXECUTION COMMITMENTS (URGENT TOP) */}
               <FollowUpQueue
                 items={data.urgentFollowUps}
                 isHighlighted={activeFilter === 'needs-followup'}
               />
 
-              {/* LATEST AI VOICE CALL SNAPSHOT */}
               <AICallSnapshot call={data.recentAICall} />
 
-              {/* TABBED INTELLIGENCE & RECENT ACTIVITY FEED */}
               <div className="space-y-2">
                 <div className="flex items-center justify-between px-1">
                   <div className="flex items-center gap-1 bg-surface-1 p-0.5 rounded-lg border border-border-subtle text-xs">
@@ -524,11 +531,8 @@ export const Dashboard: React.FC = () => {
           </div>
         </>
       )}
-
-
     </div>
   );
 };
 
 export default Dashboard;
-

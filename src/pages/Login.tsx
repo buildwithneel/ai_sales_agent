@@ -9,7 +9,7 @@ import { LanguageSelector } from '../components/ui/LanguageSelector';
 
 export const Login: React.FC = () => {
   const { t } = useI18n();
-  const [email, setEmail] = useState('neel@vidur.in');
+  const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [isLockedOut, setIsLockedOut] = useState(false);

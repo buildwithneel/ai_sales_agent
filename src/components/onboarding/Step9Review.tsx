@@ -14,12 +14,14 @@ import {
 } from 'lucide-react';
 import { OnboardingFormData, OnboardingStepId } from '../../types/onboarding';
 import { Button } from '../ui/Button';
+import { useI18n } from '../../i18n/i18nContext';
 
 export interface Step9ReviewProps {
   formData: OnboardingFormData;
   onEditStep: (stepId: OnboardingStepId) => void;
   onConfirmAndLaunch: () => void;
   isLaunching: boolean;
+  submitError?: string | null;
 }
 
 export const Step9Review: React.FC<Step9ReviewProps> = ({
@@ -27,17 +29,20 @@ export const Step9Review: React.FC<Step9ReviewProps> = ({
   onEditStep,
   onConfirmAndLaunch,
   isLaunching,
+  submitError,
 }) => {
+  const { t } = useI18n();
   return (
     <div className="space-y-6">
       {/* Header */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-border-subtle pb-4">
         <div className="space-y-1">
           <h3 className="text-h3 font-bold text-foreground tracking-tight">
-            Review Agent Calibration & Confirm
+            {t.businessRegistration?.reviewTitle || 'Review & Register Your Business'}
           </h3>
           <p className="text-body text-foreground-secondary leading-relaxed">
-            Verify your configuration parameters below. You can edit any module before activating your autonomous sales workspace.
+            {t.businessRegistration?.reviewSubtitle ||
+              'Verify your configuration parameters below. Saving links the business to your account and starts AI analysis in the background.'}
           </p>
         </div>
 
@@ -49,9 +54,23 @@ export const Step9Review: React.FC<Step9ReviewProps> = ({
           isLoading={isLaunching}
           onClick={onConfirmAndLaunch}
         >
-          Build Sales Profile
+          {isLaunching
+            ? t.businessRegistration?.submittingButton || 'Registering Business...'
+            : t.businessRegistration?.submitButton || 'Register Business & Run AI Analysis'}
         </Button>
       </div>
+
+      {submitError && (
+        <div
+          role="alert"
+          className="p-4 rounded-xl bg-red-500/10 border border-red-500/30 text-sm text-red-400 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+        >
+          <span>{submitError}</span>
+          <Button variant="secondary" size="sm" onClick={() => onEditStep(1)}>
+            {t.common?.edit || 'Edit'}
+          </Button>
+        </div>
+      )}
 
       {/* Review Grid: 6 Distinct Functional Sections */}
       <div className="grid grid-cols-1 md:grid-cols-2 gap-4">

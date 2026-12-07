@@ -19,6 +19,7 @@ interface AuthContextValue {
   isAdmin: boolean;
   isAuthenticated: boolean;
   login: (email: string, password: string) => Promise<void>;
+  register: (email: string, password: string, fullName?: string) => Promise<void>;
   changePassword: (newPassword: string, oldPassword?: string) => Promise<void>;
   logout: () => void;
   loading: boolean;
@@ -101,6 +102,49 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
       const data = await response.json();
       const newToken = data.access_token;
+      setServiceToken(newToken);
+      setToken(newToken);
+      setUser({
+        user_id: data.user_id,
+        email: data.email,
+        role: data.role,
+        full_name: data.full_name ?? null,
+        must_change_password: !!data.must_change_password,
+      });
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  const register = useCallback(async (email: string, password: string, fullName?: string): Promise<void> => {
+    setLoading(true);
+    try {
+      const response = await fetch(`${API_BASE}/api/auth/register`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          email,
+          password,
+          full_name: fullName?.trim() || undefined,
+        }),
+      });
+
+      if (!response.ok) {
+        const errorData = await response.json().catch(() => ({ detail: 'Registration failed.' }));
+        let detail = 'Registration failed.';
+        if (typeof errorData.detail === 'string') {
+          detail = errorData.detail;
+        } else if (Array.isArray(errorData.detail) && errorData.detail.length > 0) {
+          detail = errorData.detail[0]?.msg || detail;
+        }
+        const err = new Error(detail) as Error & { status: number };
+        err.status = response.status;
+        throw err;
+      }
+
+      const data = await response.json();
+      const newToken = data.access_token;
+      setServiceToken(newToken);
       setToken(newToken);
       setUser({
         user_id: data.user_id,
@@ -147,7 +191,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   }, []);
 
   return (
-    <AuthContext.Provider value={{ user, token, isAdmin, isAuthenticated, login, changePassword, logout, loading }}>
+    <AuthContext.Provider value={{ user, token, isAdmin, isAuthenticated, login, register, changePassword, logout, loading }}>
       {children}
     </AuthContext.Provider>
   );

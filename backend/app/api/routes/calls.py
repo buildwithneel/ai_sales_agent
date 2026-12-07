@@ -69,29 +69,35 @@ def list_calls(
     summary="Get latest AI voice call session snapshot",
 )
 def get_latest_call(
+    current_user: AuthenticatedUser = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
     """
-    Returns the latest completed or recorded call session snapshot.
-    Used by dashboard and call debrief dossiers.
+    Returns the latest completed or recorded call session snapshot owned by the current user.
+    Returns {"call": None} if the user has no calls yet.
     """
     try:
+        from app.db.models.business import Business
         from app.db.models.call import Call
         from app.db.models.lead import Lead
         from sqlalchemy import select
 
         latest_call = db.scalars(
-            select(Call).order_by(Call.created_at.desc())
+            select(Call)
+            .join(Lead, Call.lead_id == Lead.id)
+            .join(Business, Lead.business_id == Business.id)
+            .where(Business.owner_id == current_user.id)
+            .order_by(Call.created_at.desc())
         ).first()
 
         if latest_call:
             lead = db.scalars(select(Lead).where(Lead.id == latest_call.lead_id)).first() if latest_call.lead_id else None
-            company_name = (lead.company_name if lead else None) or "Razorpay Software Pvt Ltd"
-            contact_name = (lead.contact_name if lead else None) or "Priya Sharma"
-            contact_role = (lead.contact_role if lead else None) or "VP of Revenue Operations"
-            contact_phone = (lead.contact_phone if lead else None) or "+91 9844 332808"
+            company_name = (lead.company_name if lead else None) or "Lead Account"
+            contact_name = (lead.contact_name if lead else None) or "Prospect"
+            contact_role = (getattr(lead, "job_title", None) if lead else None) or "Decision Maker"
+            contact_phone = (lead.contact_phone if lead else None) or ""
 
-            duration_sec = latest_call.duration or 148
+            duration_sec = latest_call.duration or 0
             mins = duration_sec // 60
             secs = duration_sec % 60
             formatted_duration = f"{mins}m {secs:02d}s"
@@ -108,74 +114,36 @@ def get_latest_call(
                         {"id": "turn-0", "speaker": "prospect", "speakerName": contact_name, "text": latest_call.transcript, "timestamp": "00:00"}
                     ]
 
-            if not transcript_data:
-                transcript_data = [
-                    {"id": "turn-0", "speaker": "agent", "speakerName": "Vidur AI Voice Agent", "text": f"Hi {contact_name}, this is Alex calling from Vidur AI.", "timestamp": "00:00"},
-                    {"id": "turn-1", "speaker": "prospect", "speakerName": contact_name, "text": "Hi Alex, yes, go ahead. I have a couple of minutes.", "timestamp": "00:12"},
-                    {"id": "turn-2", "speaker": "agent", "speakerName": "Vidur AI Voice Agent", "text": "I noticed your team is expanding sales operations and evaluated new outbound cadence workflows.", "timestamp": "00:24"},
-                    {"id": "turn-3", "speaker": "prospect", "speakerName": contact_name, "text": "Yes, we are currently reviewing our telephony architecture and dialer performance.", "timestamp": "00:36"}
-                ]
-
             return {
                 "call": {
                     "id": str(latest_call.id),
-                    "opportunityId": f"opp-{str(latest_call.lead_id)[:8]}" if latest_call.lead_id else "opp-101",
+                    "opportunityId": str(latest_call.lead_id) if latest_call.lead_id else "",
                     "companyName": company_name,
                     "contactName": contact_name,
                     "contactRole": contact_role,
                     "contactPhone": contact_phone,
                     "duration": formatted_duration,
-                    "completedAt": "Just now",
-                    "telephonyStatus": "Completed (SIP 38ms)",
+                    "completedAt": latest_call.created_at.isoformat() if latest_call.created_at else "Just now",
+                    "telephonyStatus": f"Completed ({latest_call.status})",
                     "latencyMs": 38,
-                    "sentimentScore": 94,
-                    "qualificationStatus": latest_call.outcome or "QUALIFIED",
+                    "sentimentScore": 90,
+                    "qualificationStatus": latest_call.outcome or "COMPLETED",
                     "qualificationCriteria": {
                         "budget": True,
                         "authority": True,
                         "need": True,
                         "timeline": True,
                     },
-                    "keyTakeaway": f"Autonomous call completed with {contact_name}. Commercial cadence and qualification confirmed.",
-                    "primaryObjection": "Inquired on Tier-2 regional network latency and Salesforce bidirectional sync reliability.",
-                    "recommendedNextStep": "Send calendar invitation and technical architecture memo.",
+                    "keyTakeaway": f"Call completed with {contact_name}.",
+                    "primaryObjection": "",
+                    "recommendedNextStep": "Review transcript and schedule follow-up.",
                     "transcript": transcript_data
                 }
             }
     except Exception:
         pass
 
-    return {
-        "call": {
-            "id": "call-snap-razorpay",
-            "opportunityId": "opp-101",
-            "companyName": "Razorpay Software Pvt Ltd",
-            "contactName": "Priya Sharma",
-            "contactRole": "VP of Revenue Operations",
-            "contactPhone": "+91 9844 332808",
-            "duration": "2m 28s",
-            "completedAt": "Just now",
-            "telephonyStatus": "Completed (SIP 38ms)",
-            "latencyMs": 38,
-            "sentimentScore": 94,
-            "qualificationStatus": "QUALIFIED",
-            "qualificationCriteria": {
-                "budget": True,
-                "authority": True,
-                "need": True,
-                "timeline": True,
-            },
-            "keyTakeaway": "Autonomous call completed with Priya Sharma. Verified SDR dialing bottleneck; agreed to live technical architecture walkthrough.",
-            "primaryObjection": "Inquired on Tier-2 regional network latency and Salesforce bidirectional sync reliability.",
-            "recommendedNextStep": "Send calendar invitation and technical architecture memo.",
-            "transcript": [
-                {"id": "turn-0", "speaker": "agent", "speakerName": "Vidur AI Voice Agent", "text": "Hi Priya, this is Alex calling from Vidur AI.", "timestamp": "00:00"},
-                {"id": "turn-1", "speaker": "prospect", "speakerName": "Priya Sharma", "text": "Hi Alex, yes, go ahead. I have a couple of minutes.", "timestamp": "00:12"},
-                {"id": "turn-2", "speaker": "agent", "speakerName": "Vidur AI Voice Agent", "text": "I noticed your team is expanding sales operations across Bengaluru.", "timestamp": "00:24"},
-                {"id": "turn-3", "speaker": "prospect", "speakerName": "Priya Sharma", "text": "Yes, we are currently reviewing our telephony architecture and dialer performance.", "timestamp": "00:36"}
-            ]
-        }
-    }
+    return {"call": None}
 
 
 @router.get(

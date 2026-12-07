@@ -42,30 +42,16 @@ export const ONBOARDING_STEPS: OnboardingStepMeta[] = [
   },
   {
     id: 6,
-    name: 'Knowledge / Documents',
-    shortLabel: 'Documents',
-    description: 'Upload product decks, pricing sheets, and FAQs to ground agent responses.',
+    name: 'Notes & Collateral',
+    shortLabel: 'Notes',
+    description: 'Paste optional case studies or product notes and attach sales collateral.',
     category: 'knowledge',
   },
   {
     id: 7,
-    name: 'AI Understanding',
-    shortLabel: 'AI Synthesis',
-    description: 'Autonomous calibration pipeline synthesizing your business sales parameters.',
-    category: 'ai',
-  },
-  {
-    id: 8,
-    name: 'Business Intelligence Profile',
-    shortLabel: 'AI Profile',
-    description: 'Executive blueprint of your autonomous sales strategy and buying signals.',
-    category: 'ai',
-  },
-  {
-    id: 9,
-    name: 'Review & Confirm',
-    shortLabel: 'Review',
-    description: 'Verify your configuration and activate your autonomous sales workspace.',
+    name: 'Review & Register',
+    shortLabel: 'Register',
+    description: 'Verify your business details, save to your workspace, and start AI analysis.',
     category: 'review',
   },
 ];
@@ -78,6 +64,8 @@ export const initialOnboardingData: OnboardingFormData = {
     industry: 'B2B SaaS',
     companySize: '11-50',
     location: '',
+    contactEmail: '',
+    contactPhone: '',
     operatingRegions: ['North America'],
   },
   offerings: [
@@ -124,6 +112,7 @@ export const initialOnboardingData: OnboardingFormData = {
     maxTouches: 3,
   },
   documents: [],
+  additionalContext: '',
 };
 
 export const sampleB2BProfileData: OnboardingFormData = {
@@ -135,6 +124,8 @@ export const sampleB2BProfileData: OnboardingFormData = {
     industry: 'Industrial Automation & Robotics',
     companySize: '51-200',
     location: 'Austin, TX',
+    contactEmail: 'sales@veloce-robotics.ai',
+    contactPhone: '+1 512 555 0194',
     operatingRegions: ['North America', 'Western Europe'],
   },
   offerings: [
@@ -229,6 +220,8 @@ export const sampleB2BProfileData: OnboardingFormData = {
       uploadedAt: '1 min ago',
     },
   ],
+  additionalContext:
+    'Case Study: Reduced monthly cycle-count labor by 74% across 12 Midwest distribution hubs for Apex 3PL within 60 days of deployment.',
 };
 
 export function generateMockAIProfile(data: OnboardingFormData): GeneratedBusinessProfile {

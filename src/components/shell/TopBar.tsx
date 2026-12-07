@@ -5,6 +5,9 @@ import { NotificationCenter } from './NotificationCenter';
 import { UserMenu } from './UserMenu';
 import { ThemeToggle } from '../ui/ThemeToggle';
 import { LanguageSelector } from '../ui/LanguageSelector';
+import { useBusiness } from '../../context/BusinessContext';
+import { useNavigate } from 'react-router-dom';
+import { Building2 } from 'lucide-react';
 
 import { useI18n } from '../../i18n/i18nContext';
 
@@ -20,13 +23,26 @@ export const TopBar: React.FC<TopBarProps> = ({
   onOpenShortcuts,
 }) => {
   const { t } = useI18n();
+  const { activeBusiness } = useBusiness();
+  const navigate = useNavigate();
   const isMac = typeof navigator !== 'undefined' && /Mac|iPod|iPhone|iPad/.test(navigator.platform);
 
   return (
     <header className="h-14 sm:h-16 bg-surface border-b border-border-strong px-3 sm:px-6 flex items-center justify-between gap-2 sm:gap-3 sticky top-0 z-50 shrink-0 select-none">
-      {/* Left: Breadcrumbs */}
-      <div className="flex items-center gap-2 min-w-0 overflow-hidden">
+      {/* Left: Breadcrumbs + Active Business Pill */}
+      <div className="flex items-center gap-2.5 min-w-0 overflow-hidden">
         <Breadcrumbs />
+        {activeBusiness ? (
+          <button
+            type="button"
+            onClick={() => navigate('/dashboard')}
+            className="hidden lg:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-primary-muted/70 border border-primary/25 text-xs font-medium text-primary truncate max-w-[200px]"
+            title={activeBusiness.name}
+          >
+            <Building2 className="w-3.5 h-3.5 shrink-0" />
+            <span className="truncate">{activeBusiness.name}</span>
+          </button>
+        ) : null}
       </div>
 
       {/* Right Controls */}

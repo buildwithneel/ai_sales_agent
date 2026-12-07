@@ -9,7 +9,7 @@ from typing import Optional
 import uuid
 
 from fastapi import APIRouter, Depends, HTTPException, status
-from pydantic import BaseModel, EmailStr
+from pydantic import BaseModel, EmailStr, Field, field_validator
 from sqlalchemy.orm import Session
 
 from app.core.security import AuthenticatedUser, create_access_token, get_current_user
@@ -32,10 +32,17 @@ router = APIRouter(prefix="/auth", tags=["Authentication"])
 # ---------------------------------------------------------------------------
 
 class RegisterRequest(BaseModel):
-    email: str
-    password: str
-    full_name: Optional[str] = None
-    role: str = "sales_rep"  # "sales_rep" | "admin"
+    email: EmailStr
+    password: str = Field(..., min_length=8, max_length=128)
+    full_name: Optional[str] = Field(None, max_length=255)
+
+    @field_validator("full_name", mode="before")
+    @classmethod
+    def clean_full_name(cls, v):
+        if v is None:
+            return None
+        cleaned = str(v).replace("\x00", "").strip()
+        return cleaned if cleaned else None
 
 
 class LoginRequest(BaseModel):
@@ -85,10 +92,10 @@ def register(body: RegisterRequest, db: Session = Depends(get_db)):
     try:
         profile = register_user(
             db=db,
-            email=body.email,
+            email=str(body.email),
             password=body.password,
             full_name=body.full_name,
-            role=body.role,
+            role="sales_rep",
         )
     except ValueError as exc:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc))

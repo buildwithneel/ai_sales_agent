@@ -27,6 +27,7 @@ import { ForceChangePasswordModal } from './components/auth/ForceChangePasswordM
 
 import { ThemeProvider, useTheme } from './context/ThemeContext';
 import { AuthProvider, useAuth } from './context/AuthContext';
+import { BusinessProvider } from './context/BusinessContext';
 
 import { LandingPage } from './pages/LandingPage';
 import { AdminDashboard } from './pages/admin/AdminDashboard';
@@ -200,7 +201,9 @@ export function App() {
   return (
     <ThemeProvider>
       <AuthProvider>
-        <AppContent />
+        <BusinessProvider>
+          <AppContent />
+        </BusinessProvider>
       </AuthProvider>
     </ThemeProvider>
   );
