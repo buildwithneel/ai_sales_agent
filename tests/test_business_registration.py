@@ -466,6 +466,66 @@ class TestRegisterYourBusiness(unittest.TestCase):
             if os.path.exists(tmp_path):
                 os.remove(tmp_path)
 
+    def test_07_edit_registered_business_updates_fields_and_reanalyzes(self):
+        _, headers = self._register_user("editor@example.com")
+        provider = _RecordingMockAIProvider(should_fail=False)
+
+        with patch.object(
+            BusinessService,
+            "create_intelligence_service",
+            return_value=BusinessIntelligenceService(provider=provider),
+        ):
+            res_a = self.client.post(
+                "/api/businesses",
+                json=self._valid_business_payload("Original Co"),
+                headers=headers,
+            )
+            self.assertEqual(res_a.status_code, 201)
+            biz_id = res_a.json()["id"]
+
+            res_b = self.client.post(
+                "/api/businesses",
+                json=self._valid_business_payload("Second Co"),
+                headers=headers,
+            )
+            self.assertEqual(res_b.status_code, 201)
+
+            # Duplicate rename to another existing business -> 409 Conflict
+            dup_put = self.client.put(
+                f"/api/businesses/{biz_id}",
+                json={"name": "second co"},
+                headers=headers,
+            )
+            self.assertEqual(dup_put.status_code, 409)
+
+            # Valid edit updates all fields and triggers fresh background AI analysis
+            updated_payload = self._valid_business_payload("Original Co Updated")
+            updated_payload["industry"] = "Fintech & Financial Services"
+            updated_payload["location"] = "Mumbai, India"
+            updated_payload["sales_preferences"] = {
+                "tone": "direct",
+                "languages": ["English", "Gujarati"],
+                "primary_language": "gu-IN",
+            }
+            updated_payload["additional_context"] = "Updated product notes for Q4 enterprise launch."
+
+            put_res = self.client.put(
+                f"/api/businesses/{biz_id}",
+                json=updated_payload,
+                headers=headers,
+            )
+            self.assertEqual(put_res.status_code, 200, put_res.text)
+            updated = put_res.json()
+            self.assertEqual(updated["name"], "Original Co Updated")
+            self.assertEqual(updated["industry"], "Fintech & Financial Services")
+            self.assertEqual(updated["location"], "Mumbai, India")
+            self.assertEqual(updated["sales_preferences"]["tone"], "direct")
+            self.assertEqual(updated["sales_preferences"]["languages"], ["English", "Gujarati"])
+
+            status_res = self.client.get(f"/api/businesses/{biz_id}/analysis", headers=headers)
+            self.assertEqual(status_res.status_code, 200)
+            self.assertEqual(status_res.json()["analysis_status"], "ready")
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -10,8 +10,12 @@ import {
 } from 'lucide-react';
 import { toast } from 'sonner';
 import {
+  AgentDemeanor,
+  CompanySizeTier,
   OnboardingFormData,
   OnboardingStepId,
+  PricingModel,
+  ProductOffering,
   VoiceLanguage,
 } from '../types/onboarding';
 import {
@@ -31,7 +35,7 @@ import { useAuth } from '../context/AuthContext';
 import { useBusiness } from '../context/BusinessContext';
 import { useI18n } from '../i18n/i18nContext';
 import { ApiRequestError } from '../services/businessService';
-import { BusinessCreatePayload } from '../types/business';
+import { BackendBusiness, BusinessCreatePayload } from '../types/business';
 
 const STORAGE_KEY_BASE = 'vidur_onboarding_draft_v1';
 
@@ -95,17 +99,161 @@ function mapVoiceLangToName(code: VoiceLanguage): string {
   return 'English';
 }
 
-export const BusinessOnboarding: React.FC = () => {
+function mapNameToVoiceLang(nameOrCode: string): VoiceLanguage {
+  const lower = nameOrCode.trim().toLowerCase();
+  if (lower === 'hindi' || lower.startsWith('hi')) return 'hi-IN';
+  if (lower === 'gujarati' || lower.startsWith('gu')) return 'gu-IN';
+  if (lower === 'marathi' || lower.startsWith('mr')) return 'mr-IN';
+  if (lower === 'en-gb') return 'en-GB';
+  if (lower === 'en-in') return 'en-IN';
+  return 'en-US';
+}
+
+function mapBackendBusinessToFormData(biz: BackendBusiness): OnboardingFormData {
+  const offerings: ProductOffering[] =
+    biz.products_services && biz.products_services.length > 0
+      ? biz.products_services.map((p, idx) => ({
+          id: p.id || `offering-${idx + 1}`,
+          name: p.name || '',
+          type: (['product', 'service', 'platform', 'advisory'].includes(String(p.type))
+            ? p.type
+            : 'product') as ProductOffering['type'],
+          description: p.description || '',
+          customerProblem: p.customer_problem || '',
+          usp: p.usp || '',
+          pricingModel: (['subscription', 'usage', 'fixed', 'enterprise'].includes(
+            String(p.pricing_model)
+          )
+            ? p.pricing_model
+            : 'subscription') as PricingModel,
+          priceRange: p.price_range || '',
+        }))
+      : initialOnboardingData.offerings;
+
+  const icp = biz.ideal_customer;
+  const prefs = biz.sales_preferences;
+  const rawLangs = prefs?.languages || ['English'];
+  const mappedLangs = Array.from(new Set(rawLangs.map(mapNameToVoiceLang)));
+  const primaryLang = prefs?.primary_language
+    ? mapNameToVoiceLang(prefs.primary_language)
+    : mappedLangs[0] || 'en-US';
+
+  const validSizes: CompanySizeTier[] = ['1-10', '11-50', '51-200', '201-1000', '1000+'];
+  const companySize: CompanySizeTier = validSizes.includes(biz.company_size as CompanySizeTier)
+    ? (biz.company_size as CompanySizeTier)
+    : '11-50';
+
+  const icpSizes = (icp?.company_sizes || []).filter((s): s is CompanySizeTier =>
+    validSizes.includes(s as CompanySizeTier)
+  );
+
+  const tone: AgentDemeanor =
+    prefs?.tone === 'direct' || prefs?.tone === 'advisory' ? prefs.tone : 'consultative';
+
+  return {
+    business: {
+      name: biz.name || '',
+      website: biz.website || '',
+      description: biz.description || '',
+      industry: biz.industry || 'B2B SaaS',
+      companySize,
+      location: biz.location || '',
+      contactEmail: biz.contact_email || '',
+      contactPhone: biz.contact_phone || '',
+      operatingRegions:
+        biz.operating_regions && biz.operating_regions.length > 0
+          ? biz.operating_regions
+          : initialOnboardingData.business.operatingRegions,
+    },
+    offerings,
+    idealCustomer: {
+      industries:
+        icp?.industries && icp.industries.length > 0
+          ? icp.industries
+          : initialOnboardingData.idealCustomer.industries,
+      companySizes:
+        icpSizes.length > 0 ? icpSizes : initialOnboardingData.idealCustomer.companySizes,
+      locations:
+        icp?.locations && icp.locations.length > 0
+          ? icp.locations
+          : initialOnboardingData.idealCustomer.locations,
+      roles:
+        icp?.buyer_personas && icp.buyer_personas.length > 0
+          ? icp.buyer_personas
+          : initialOnboardingData.idealCustomer.roles,
+      painPoints:
+        icp?.pain_points && icp.pain_points.length > 0
+          ? icp.pain_points
+          : initialOnboardingData.idealCustomer.painPoints,
+      buyingTriggers:
+        icp?.buying_triggers && icp.buying_triggers.length > 0
+          ? icp.buying_triggers
+          : initialOnboardingData.idealCustomer.buyingTriggers,
+    },
+    targetMarket: {
+      industries:
+        icp?.industries && icp.industries.length > 0
+          ? icp.industries
+          : initialOnboardingData.targetMarket.industries,
+      regions:
+        icp?.target_regions && icp.target_regions.length > 0
+          ? icp.target_regions
+          : initialOnboardingData.targetMarket.regions,
+      preferredCompanySizes:
+        icpSizes.length > 0 ? icpSizes : initialOnboardingData.targetMarket.preferredCompanySizes,
+      revenueThreshold: initialOnboardingData.targetMarket.revenueThreshold,
+      customerSegments: initialOnboardingData.targetMarket.customerSegments,
+    },
+    salesPreferences: {
+      primaryLanguage: primaryLang,
+      supportedLanguages: mappedLangs.length > 0 ? mappedLangs : ['en-US'],
+      agentDemeanor: tone,
+      leadSources: initialOnboardingData.salesPreferences.leadSources,
+      callingPreference:
+        (prefs?.calling_preference as OnboardingFormData['salesPreferences']['callingPreference']) ||
+        'standard',
+      followUpPreference:
+        (prefs?.follow_up_preference as OnboardingFormData['salesPreferences']['followUpPreference']) ||
+        'alternate',
+      businessHoursStart: prefs?.business_hours_start || '09:00',
+      businessHoursEnd: prefs?.business_hours_end || '18:00',
+      timezone: prefs?.timezone || 'Asia/Kolkata',
+      enforceDncWindows: true,
+      maxTouches: 3,
+    },
+    documents: [],
+    additionalContext: biz.additional_context || '',
+  };
+}
+
+export interface BusinessOnboardingProps {
+  defaultToActiveEdit?: boolean;
+}
+
+export const BusinessOnboarding: React.FC<BusinessOnboardingProps> = ({
+  defaultToActiveEdit = false,
+}) => {
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   const { user } = useAuth();
-  const { registerBusiness } = useBusiness();
+  const { businesses, activeBusiness, registerBusiness, updateBusiness } = useBusiness();
   const { t } = useI18n();
+
+  const requestedEditId = searchParams.get('edit')?.trim() || '';
+  const resolvedEditId = requestedEditId || (defaultToActiveEdit ? activeBusiness?.id || '' : '');
+  const editingBusiness = resolvedEditId
+    ? businesses.find((b) => b.id === resolvedEditId) ||
+      (activeBusiness?.id === resolvedEditId ? activeBusiness : undefined)
+    : undefined;
+  const isEditMode = Boolean(editingBusiness);
 
   const storageKey = user?.user_id ? `${STORAGE_KEY_BASE}_${user.user_id}` : STORAGE_KEY_BASE;
   const initialCompanyName = searchParams.get('company')?.trim() || '';
 
   const [formData, setFormData] = useState<OnboardingFormData>(() => {
+    if (editingBusiness) {
+      return mapBackendBusinessToFormData(editingBusiness);
+    }
     try {
       const saved = localStorage.getItem(storageKey);
       if (saved) {
@@ -129,24 +277,44 @@ export const BusinessOnboarding: React.FC = () => {
       : initialOnboardingData;
   });
 
+  const [loadedEditId, setLoadedEditId] = useState<string | null>(
+    editingBusiness ? editingBusiness.id : null
+  );
   const [currentStep, setCurrentStep] = useState<OnboardingStepId>(1);
-  const [maxStepReached, setMaxStepReached] = useState<OnboardingStepId>(1);
+  const [maxStepReached, setMaxStepReached] = useState<OnboardingStepId>(
+    editingBusiness ? 7 : 1
+  );
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [mobilePreviewOpen, setMobilePreviewOpen] = useState(false);
   const [isLaunching, setIsLaunching] = useState(false);
 
+  // Sync form when entering edit mode asynchronously (e.g. after BusinessContext finishes loading)
+  useEffect(() => {
+    if (editingBusiness && loadedEditId !== editingBusiness.id) {
+      setFormData(mapBackendBusinessToFormData(editingBusiness));
+      setLoadedEditId(editingBusiness.id);
+      setMaxStepReached(7);
+      setErrors({});
+      setSubmitError(null);
+    } else if (!resolvedEditId && loadedEditId !== null) {
+      setLoadedEditId(null);
+    }
+  }, [editingBusiness, loadedEditId, resolvedEditId]);
+
   useEffect(() => {
     window.scrollTo({ top: 0, behavior: 'smooth' });
   }, [currentStep]);
 
+  // Persist draft only in create mode so editing an existing business doesn't overwrite a draft
   useEffect(() => {
+    if (isEditMode) return;
     try {
       localStorage.setItem(storageKey, JSON.stringify(formData));
     } catch {
       // ignore storage quota errors
     }
-  }, [formData, storageKey]);
+  }, [formData, storageKey, isEditMode]);
 
   useEffect(() => {
     if (currentStep > maxStepReached) {
@@ -161,18 +329,22 @@ export const BusinessOnboarding: React.FC = () => {
   };
 
   const handleResetForm = () => {
-    setFormData(initialOnboardingData);
+    if (editingBusiness) {
+      setFormData(mapBackendBusinessToFormData(editingBusiness));
+    } else {
+      setFormData(initialOnboardingData);
+      localStorage.removeItem(storageKey);
+    }
     setCurrentStep(1);
-    setMaxStepReached(1);
+    setMaxStepReached(editingBusiness ? 7 : 1);
     setErrors({});
     setSubmitError(null);
-    localStorage.removeItem(storageKey);
   };
 
-  const validateCurrentStep = (): boolean => {
+  const validateStep = (step: OnboardingStepId): Record<string, string> => {
     const errs: Record<string, string> = {};
 
-    if (currentStep === 1) {
+    if (step === 1) {
       if (!formData.business.name.trim()) errs.name = 'Business name is required.';
       if (!formData.business.website.trim()) {
         errs.website = 'Website URL is required.';
@@ -201,7 +373,7 @@ export const BusinessOnboarding: React.FC = () => {
       if (!formData.business.description.trim()) {
         errs.description = 'Executive description is required.';
       }
-    } else if (currentStep === 2) {
+    } else if (step === 2) {
       if (formData.offerings.length === 0) {
         errs.offerings = 'Please add at least one product or service offering.';
       } else {
@@ -212,7 +384,7 @@ export const BusinessOnboarding: React.FC = () => {
           if (!off.usp.trim()) errs[`offering_${idx}_usp`] = 'USP is required.';
         });
       }
-    } else if (currentStep === 3) {
+    } else if (step === 3) {
       if (formData.idealCustomer.companySizes.length === 0) {
         errs.companySizes = 'Select at least one company size tier.';
       }
@@ -225,7 +397,7 @@ export const BusinessOnboarding: React.FC = () => {
       if (formData.idealCustomer.buyingTriggers.length === 0) {
         errs.buyingTriggers = 'Select at least one high-momentum buying trigger.';
       }
-    } else if (currentStep === 4) {
+    } else if (step === 4) {
       if (formData.targetMarket.industries.length === 0) {
         errs.industries = 'Select at least one target industry.';
       }
@@ -234,6 +406,11 @@ export const BusinessOnboarding: React.FC = () => {
       }
     }
 
+    return errs;
+  };
+
+  const validateCurrentStep = (): boolean => {
+    const errs = validateStep(currentStep);
     setErrors(errs);
     return Object.keys(errs).length === 0;
   };
@@ -255,7 +432,7 @@ export const BusinessOnboarding: React.FC = () => {
   };
 
   const handleJumpToStep = (step: OnboardingStepId) => {
-    if (step <= maxStepReached || step <= currentStep) {
+    if (isEditMode || step <= maxStepReached || step <= currentStep) {
       setCurrentStep(step);
     }
   };
@@ -323,20 +500,44 @@ export const BusinessOnboarding: React.FC = () => {
 
   const handleConfirmAndLaunch = async () => {
     if (isLaunching) return;
+
+    // Validate Steps 1-4 before submitting (helpful in edit mode if user jumped straight to Review)
+    for (const stepNum of [1, 2, 3, 4] as OnboardingStepId[]) {
+      const stepErrs = validateStep(stepNum);
+      if (Object.keys(stepErrs).length > 0) {
+        setErrors(stepErrs);
+        setCurrentStep(stepNum);
+        const msg =
+          t.businessRegistration?.validationFixHint ||
+          'Please fix the highlighted fields before saving.';
+        setSubmitError(msg);
+        toast.error(msg);
+        return;
+      }
+    }
+
     setSubmitError(null);
     setIsLaunching(true);
 
     try {
       const payload = buildPayload();
-      await registerBusiness(payload);
-      try {
-        localStorage.removeItem(storageKey);
-      } catch {
-        // ignore
+      if (editingBusiness) {
+        await updateBusiness(editingBusiness.id, payload);
+        toast.success(
+          t.businessRegistration?.updatedSuccessToast ||
+            'Business updated! AI analysis is refreshing in the background.'
+        );
+      } else {
+        await registerBusiness(payload);
+        try {
+          localStorage.removeItem(storageKey);
+        } catch {
+          // ignore
+        }
+        toast.success(
+          `${payload.name} registered! AI business analysis is running in the background.`
+        );
       }
-      toast.success(
-        `${payload.name} registered! AI business analysis is running in the background.`
-      );
       navigate('/dashboard', { replace: true });
     } catch (err: unknown) {
       const apiErr = err as ApiRequestError;
@@ -352,7 +553,7 @@ export const BusinessOnboarding: React.FC = () => {
         const msg =
           apiErr?.message ||
           t.businessRegistration?.saveErrorFallback ||
-          'Could not register business. Your entered details have been preserved.';
+          'Could not save business. Your entered details have been preserved.';
         setSubmitError(msg);
         toast.error(msg);
       }
@@ -369,37 +570,54 @@ export const BusinessOnboarding: React.FC = () => {
   return (
     <div className="max-w-7xl mx-auto space-y-6 pb-12 select-none">
       {/* Top Application Context Bar */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-border-subtle pb-4">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-border-default pb-4">
         <div className="space-y-0.5">
           <div className="flex items-center gap-2">
             <span className="font-mono text-primary font-bold text-xs uppercase tracking-wider">
               {t.businessRegistration?.eyebrow || 'VIDUR AUTONOMOUS SALES PLATFORM'}
             </span>
-            <span>·</span>
-            <span className="text-xs text-foreground-tertiary">
-              {t.businessRegistration?.wizardSubtitle || 'Business Registration & AI Calibration'}
+            <span className="text-foreground-secondary">·</span>
+            <span className="text-xs font-medium text-foreground-secondary">
+              {isEditMode
+                ? t.businessRegistration?.editWizardSubtitle ||
+                  'Update Business Details & Re-calibrate AI'
+                : t.businessRegistration?.wizardSubtitle || 'Business Registration & AI Calibration'}
             </span>
           </div>
           <h1 className="text-h2 font-bold text-foreground tracking-tight">
-            {t.businessRegistration?.title || 'Register Your Business'}
+            {isEditMode
+              ? `${t.businessRegistration?.editPageTitle || 'Edit Your Business'} — ${editingBusiness?.name}`
+              : t.businessRegistration?.title || 'Register Your Business'}
           </h1>
         </div>
 
         {/* Action Shortcuts */}
         <div className="flex items-center gap-2">
-          <button
-            type="button"
-            onClick={handleLoadSample}
-            className="text-xs px-2.5 py-1 rounded-md bg-surface-1 text-foreground-secondary hover:text-foreground border border-border-subtle hover:border-border-default transition-colors flex items-center gap-1.5"
-            title={t.businessRegistration?.loadSample || 'Load Sample Profile'}
-          >
-            <Sparkles className="w-3.5 h-3.5 text-signal-high" />
-            <span>{t.businessRegistration?.loadSample || 'Load Sample Profile'}</span>
-          </button>
+          {isEditMode && (
+            <Button
+              variant="secondary"
+              size="sm"
+              onClick={() => navigate('/dashboard')}
+              leftIcon={<ArrowLeft className="w-3.5 h-3.5" />}
+            >
+              {t.businessRegistration?.back || 'Back'}
+            </Button>
+          )}
+          {!isEditMode && (
+            <button
+              type="button"
+              onClick={handleLoadSample}
+              className="text-xs font-medium px-2.5 py-1.5 rounded-md bg-surface-1 text-foreground hover:bg-surface-2 border border-border-default transition-colors flex items-center gap-1.5"
+              title={t.businessRegistration?.loadSample || 'Load Sample Profile'}
+            >
+              <Sparkles className="w-3.5 h-3.5 text-signal-high" />
+              <span>{t.businessRegistration?.loadSample || 'Load Sample Profile'}</span>
+            </button>
+          )}
           <button
             type="button"
             onClick={handleResetForm}
-            className="text-xs p-1.5 rounded-md text-foreground-tertiary hover:text-signal-urgent hover:bg-surface-elevated transition-colors"
+            className="text-xs p-1.5 rounded-md text-foreground-secondary hover:text-signal-urgent hover:bg-surface-elevated border border-transparent hover:border-border-subtle transition-colors"
             title={t.businessRegistration?.resetForm || 'Reset form'}
           >
             <RotateCcw className="w-3.5 h-3.5" />
@@ -420,7 +638,7 @@ export const BusinessOnboarding: React.FC = () => {
         <div
           className={`${
             currentStep === 7 ? 'lg:col-span-12' : 'lg:col-span-8'
-          } p-6 bg-surface-0 border border-border-default rounded-xl shadow-xs space-y-6`}
+          } p-6 bg-surface-0 border border-border-default rounded-xl shadow-sm space-y-6`}
         >
           {/* Mobile Collapsible Live Calibration Bar (< 1024px) */}
           {currentStep <= 6 && (
@@ -434,18 +652,18 @@ export const BusinessOnboarding: React.FC = () => {
                   <div className="w-2 h-2 rounded-full bg-signal-high animate-pulse" />
                   <span>Live Agent Calibration ({formData.business.name || 'Your Agent'})</span>
                 </div>
-                <span className="text-[11px] text-primary font-mono font-normal">
+                <span className="text-[11px] text-primary font-mono font-semibold">
                   {mobilePreviewOpen ? 'Hide ▲' : 'Peek ▼'}
                 </span>
               </button>
 
               {mobilePreviewOpen && (
                 <div className="pt-2 border-t border-border-subtle space-y-2 text-xs">
-                  <div className="p-2.5 rounded bg-surface-elevated/70 border border-border-subtle italic text-[11px] text-foreground-secondary leading-relaxed">
+                  <div className="p-2.5 rounded bg-surface-0 border border-border-subtle italic text-[11px] text-foreground-secondary leading-relaxed">
                     "{formData.business.name ? `Hi David, calling from ${formData.business.name}. ` : 'Hi David, '}
                     Saw you're scaling operations at {formData.targetMarket.industries[0] || 'your facility'}..."
                   </div>
-                  <div className="grid grid-cols-2 gap-2 text-[11px] text-foreground-tertiary">
+                  <div className="grid grid-cols-2 gap-2 text-[11px] text-foreground-secondary">
                     <div>Persona: <strong className="text-foreground">{primaryRole}</strong></div>
                     <div>Dialect: <strong className="text-primary font-mono">{formData.salesPreferences.primaryLanguage}</strong></div>
                   </div>
@@ -531,12 +749,13 @@ export const BusinessOnboarding: React.FC = () => {
               onConfirmAndLaunch={handleConfirmAndLaunch}
               isLaunching={isLaunching}
               submitError={submitError}
+              isEditMode={isEditMode}
             />
           )}
 
           {/* Form Step Navigation Footer (Steps 1 through 6) */}
           {currentStep <= 6 && (
-            <div className="pt-6 border-t border-border-subtle flex items-center justify-between gap-3">
+            <div className="pt-6 border-t border-border-default flex items-center justify-between gap-3">
               <Button
                 variant="secondary"
                 size="md"
@@ -548,9 +767,24 @@ export const BusinessOnboarding: React.FC = () => {
               </Button>
 
               <div className="flex items-center gap-3">
-                <span className="text-[11px] font-mono text-foreground-tertiary hidden sm:inline-block">
-                  {t.businessRegistration?.autoSavedHint || 'Draft saved locally so your input is preserved'}
-                </span>
+                {!isEditMode && (
+                  <span className="text-[11px] font-mono text-foreground-secondary hidden sm:inline-block">
+                    {t.businessRegistration?.autoSavedHint ||
+                      'Draft saved locally so your input is preserved'}
+                  </span>
+                )}
+
+                {isEditMode && (
+                  <Button
+                    variant="secondary"
+                    size="md"
+                    onClick={() => {
+                      if (validateCurrentStep()) setCurrentStep(7);
+                    }}
+                  >
+                    {t.businessRegistration?.reviewStepCta || 'Review & Save'}
+                  </Button>
+                )}
 
                 <Button
                   variant="primary"
@@ -570,7 +804,7 @@ export const BusinessOnboarding: React.FC = () => {
         {/* Right Column: Sticky Live Agent Calibration Preview (Steps 1 to 6) */}
         {currentStep <= 6 && (
           <aside className="lg:col-span-4 space-y-4 sticky top-6">
-            <div className="p-5 bg-surface-0 border border-border-default rounded-xl space-y-4 shadow-xs">
+            <div className="p-5 bg-surface-0 border border-border-default rounded-xl space-y-4 shadow-sm">
               <div className="flex items-center justify-between border-b border-border-subtle pb-3">
                 <div className="flex items-center gap-2">
                   <div className="w-2 h-2 rounded-full bg-signal-high animate-pulse" />
@@ -581,8 +815,8 @@ export const BusinessOnboarding: React.FC = () => {
                 </span>
               </div>
 
-              <div className="space-y-1.5 p-3 rounded-lg bg-surface-1 border border-border-subtle text-xs">
-                <div className="text-[10px] font-mono uppercase text-foreground-tertiary flex items-center gap-1">
+              <div className="space-y-1.5 p-3 rounded-lg bg-surface-1 border border-border-default text-xs">
+                <div className="text-[10px] font-mono font-semibold uppercase text-foreground-secondary flex items-center gap-1">
                   <Zap className="w-3 h-3 text-signal-high" />
                   <span>Synthesized Voice Opening Hook</span>
                 </div>
@@ -594,41 +828,43 @@ export const BusinessOnboarding: React.FC = () => {
               </div>
 
               <div className="space-y-2 text-xs">
-                <div className="text-[10px] font-mono uppercase text-foreground-tertiary">
+                <div className="text-[10px] font-mono font-semibold uppercase text-foreground-secondary">
                   Target Account Archetype
                 </div>
-                <div className="space-y-1">
+                <div className="space-y-1.5">
                   <div className="flex justify-between">
-                    <span className="text-foreground-tertiary">Target Persona:</span>
+                    <span className="text-foreground-secondary">Target Persona:</span>
                     <span className="font-semibold text-foreground truncate max-w-[150px]">
                       {primaryRole}
                     </span>
                   </div>
                   <div className="flex justify-between">
-                    <span className="text-foreground-tertiary">Primary Trigger:</span>
-                    <span className="text-signal-high font-medium truncate max-w-[150px]">
+                    <span className="text-foreground-secondary">Primary Trigger:</span>
+                    <span className="text-signal-high font-semibold truncate max-w-[150px]">
                       {primaryTrigger}
                     </span>
                   </div>
                   <div className="flex justify-between">
-                    <span className="text-foreground-tertiary">Dialing Dialect:</span>
+                    <span className="text-foreground-secondary">Dialing Dialect:</span>
                     <span className="font-mono text-primary font-semibold">
                       {formData.salesPreferences.primaryLanguage}
                     </span>
                   </div>
                   <div className="flex justify-between">
-                    <span className="text-foreground-tertiary">Collateral Indexed:</span>
-                    <span className="text-foreground font-mono">
+                    <span className="text-foreground-secondary">Collateral Indexed:</span>
+                    <span className="text-foreground font-mono font-medium">
                       {formData.documents.length} Files Ready
                     </span>
                   </div>
                 </div>
               </div>
 
-              <div className="p-3 bg-surface-1/60 rounded-lg border border-border-subtle flex items-center gap-2.5 text-xs text-foreground-secondary">
+              <div className="p-3 bg-surface-1 rounded-lg border border-border-default flex items-center gap-2.5 text-xs text-foreground-secondary">
                 <ShieldCheck className="w-4 h-4 text-signal-qualified shrink-0" />
                 <span>
-                  Complete steps 1–6 to register your business and start background AI analysis.
+                  {isEditMode
+                    ? 'Edit any section and save to refresh your workspace and AI analysis.'
+                    : 'Complete steps 1–6 to register your business and start background AI analysis.'}
                 </span>
               </div>
             </div>

@@ -149,7 +149,11 @@ class BusinessService:
 
     @staticmethod
     def update_business(
-        db: Session, business_id: UUID, business_in: BusinessUpdate, owner_id: UUID
+        db: Session,
+        business_id: UUID,
+        business_in: BusinessUpdate,
+        owner_id: UUID,
+        reanalyze: bool = False,
     ) -> Optional[Business]:
         business = BusinessService.get_business(db, business_id, owner_id)
         if not business:
@@ -172,6 +176,10 @@ class BusinessService:
             elif field == "contact_email" and value is not None:
                 value = str(value)
             setattr(business, field, value)
+
+        if reanalyze:
+            business.analysis_status = "analyzing"
+            business.analysis_error = None
 
         db.commit()
         db.refresh(business)

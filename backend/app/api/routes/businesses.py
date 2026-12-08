@@ -156,13 +156,19 @@ def retry_business_analysis(
 def update_business(
     business_id: UUID,
     business_in: BusinessUpdate,
+    background_tasks: BackgroundTasks,
+    reanalyze: bool = Query(True, description="Re-run AI business analysis after saving edits"),
     current_user: AuthenticatedUser = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    """Updates a business record owned by the authenticated user."""
+    """Updates a business record owned by the authenticated user and optionally refreshes AI analysis."""
     try:
         business = BusinessService.update_business(
-            db, business_id=business_id, business_in=business_in, owner_id=current_user.id
+            db,
+            business_id=business_id,
+            business_in=business_in,
+            owner_id=current_user.id,
+            reanalyze=reanalyze,
         )
     except DuplicateBusinessNameError as exc:
         raise HTTPException(
@@ -174,6 +180,8 @@ def update_business(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=f"Business with ID '{business_id}' not found.",
         )
+    if reanalyze:
+        _schedule_analysis(background_tasks, db, business.id)
     return business
 
 
