@@ -55,13 +55,13 @@ export const LandingPage: React.FC = () => {
 
         <div className="flex items-center gap-2 sm:gap-3">
           <LanguageSelector variant="minimal" />
-          <button
+          <HoverGlowButton
             type="button"
             onClick={() => navigate('/register')}
-            className="px-3 sm:px-4 py-1.5 sm:py-2 text-[11px] sm:text-xs font-semibold rounded-xl border border-border-default bg-surface-1 hover:bg-surface-elevated text-foreground transition-colors"
+            className="px-3 sm:px-4 py-1.5 sm:py-2 text-[11px] sm:text-xs font-semibold rounded-xl border border-border-default bg-surface-1 hover:bg-surface-elevated text-foreground"
           >
             {t.landing?.registerBusiness || 'Register Your Business'}
-          </button>
+          </HoverGlowButton>
           <HoverGlowButton
             onClick={() => handleLaunchWorkstation('/dashboard')}
             className="px-3 sm:px-4 py-1.5 sm:py-2 text-[11px] sm:text-xs text-white bg-thistle hover:bg-thistle/90 rounded-xl font-semibold"
@@ -94,13 +94,13 @@ export const LandingPage: React.FC = () => {
                 <span>{t.landing.exploreDashboard}</span>
                 <ArrowRight className="w-4 h-4 sm:w-5 sm:h-5 ml-2" />
               </MagneticButton>
-              <button
+              <MagneticButton
                 type="button"
                 onClick={() => navigate('/register')}
-                className="px-5 sm:px-6 py-3 sm:py-4 text-sm sm:text-base font-semibold rounded-xl border border-border-default bg-surface-1 hover:bg-surface-elevated text-foreground transition-colors"
+                className="px-5 sm:px-6 py-3 sm:py-4 text-sm sm:text-base font-semibold rounded-xl border border-border-default bg-surface-1 hover:bg-surface-elevated text-foreground"
               >
                 {t.landing?.registerBusiness || 'Register Your Business'}
-              </button>
+              </MagneticButton>
             </div>
 
             {/* Scroll indicator */}

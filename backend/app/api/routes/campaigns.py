@@ -1,6 +1,6 @@
 from typing import List
 from uuid import UUID
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Request, status
 from sqlalchemy.orm import Session
 from app.core.security import AuthenticatedUser, get_current_user
 from app.db.database import get_db
@@ -10,6 +10,7 @@ from app.schemas.campaign import (
     CampaignLeadResponse,
 )
 from app.services.campaign_service import CampaignService
+from app.services.twilio_service import TwilioService
 
 router = APIRouter(prefix="/campaigns", tags=["Campaigns"])
 
@@ -114,3 +115,27 @@ def update_campaign_lead_status(
             detail=f"Campaign lead record not found.",
         )
     return updated
+
+
+@router.post(
+    "/{campaign_id}/dial",
+    summary="Execute outbound dialing for eligible campaign leads (skips blocked callers)",
+)
+def dial_campaign(
+    campaign_id: UUID,
+    req: Request,
+    language: str = "en",
+    current_user: AuthenticatedUser = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    try:
+        base_url = TwilioService.get_public_base_url(fallback_url=str(req.base_url))
+        return CampaignService.dial_campaign_leads(
+            db=db,
+            campaign_id=campaign_id,
+            owner_id=current_user.id,
+            language=language,
+            webhook_base_url=base_url,
+        )
+    except ValueError as e:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(e))

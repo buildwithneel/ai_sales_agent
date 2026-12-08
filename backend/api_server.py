@@ -4,7 +4,7 @@ FastAPI Server for AI Sales Voice Agent - MVP with Real Voice Interaction
 When user clicks "Start Call", this actually runs the voice agent so they can talk to it
 """
 
-from fastapi import FastAPI, WebSocket, WebSocketDisconnect, HTTPException, BackgroundTasks
+from fastapi import FastAPI, WebSocket, WebSocketDisconnect, HTTPException, BackgroundTasks, Header
 from fastapi.middleware.cors import CORSMiddleware
 from uvicorn.middleware.proxy_headers import ProxyHeadersMiddleware
 from pydantic import BaseModel
@@ -337,7 +337,11 @@ async def email_status_endpoint():
     return email_service.test_smtp_connection()
 
 @app.post("/api/call/start", response_model=CallStartResponse)
-async def start_call(request: CallStartRequest, background_tasks: BackgroundTasks):
+async def start_call(
+    request: CallStartRequest,
+    background_tasks: BackgroundTasks,
+    authorization: Optional[str] = Header(None),
+):
     """
     Start a REAL voice call - launches the AI agent with your microphone.
     YOU become the customer and can actually talk to the AI agent.
@@ -345,6 +349,56 @@ async def start_call(request: CallStartRequest, background_tasks: BackgroundTask
     session_id = str(uuid.uuid4())
     
     try:
+        # Resolve business & lead context for Caller Safety & AI Output Guardrails
+        safety_business_id = None
+        safety_lead_id = None
+        resolved_phone = request.contactPhone or os.getenv("DEFAULT_DESTINATION_PHONE") or "+918320441189"
+        try:
+            from app.db.database import SessionLocal
+            from app.db.models.business import Business
+            from app.db.models.lead import Lead
+            from app.services.safety.telephony_hook import CallerBlockedError, ensure_outbound_allowed
+            from sqlalchemy import select
+            import uuid as _uuid
+
+            db_safety = SessionLocal()
+            try:
+                lead_obj = None
+                try:
+                    lead_uuid = _uuid.UUID(str(request.leadId))
+                    lead_obj = db_safety.scalars(select(Lead).where(Lead.id == lead_uuid)).first()
+                except Exception:
+                    lead_obj = None
+
+                if lead_obj:
+                    safety_lead_id = lead_obj.id
+                    safety_business_id = lead_obj.business_id
+                    if not request.contactPhone and lead_obj.contact_phone:
+                        resolved_phone = lead_obj.contact_phone
+                elif authorization:
+                    from app.core.security import get_current_user
+                    try:
+                        auth_user = await get_current_user(authorization=authorization)
+                        biz = db_safety.scalars(select(Business).where(Business.owner_id == auth_user.id)).first()
+                        if biz:
+                            safety_business_id = biz.id
+                    except Exception:
+                        pass
+
+                if safety_business_id and resolved_phone:
+                    ensure_outbound_allowed(
+                        db=db_safety,
+                        business_id=safety_business_id,
+                        caller_phone=resolved_phone,
+                        context_label="browser_voice_call_start",
+                    )
+            finally:
+                db_safety.close()
+        except CallerBlockedError as blocked_err:
+            raise HTTPException(status_code=403, detail=str(blocked_err))
+        except Exception as safety_init_err:
+            print(f"[Caller Safety Start Notice] {safety_init_err}")
+
         # Prepare company context
         company_info = request.companyInfo or f"{request.companyName} — a business prospect interested in our solutions"
         services = request.services or "AI-powered sales automation, voice agents, and CRM integration"
@@ -359,6 +413,10 @@ async def start_call(request: CallStartRequest, background_tasks: BackgroundTask
             company_name=request.companyName,
             default_language=request.language,
         )
+        pipeline.safety_business_id = safety_business_id
+        pipeline.safety_lead_id = safety_lead_id
+        pipeline.safety_caller_phone = resolved_phone
+        pipeline.safety_session_ref = session_id
         
         # Set voice gender
         pipeline.tts.set_gender(request.agentGender or "female")
@@ -380,6 +438,10 @@ async def start_call(request: CallStartRequest, background_tasks: BackgroundTask
                 buying_signals=request.services or "",
             )
         
+        # Filter opening pitch through AI Output Guardrail before TTS
+        if opening_pitch:
+            opening_pitch = pipeline._filter_ai_output(opening_pitch, request.language)
+
         # Create message queue for real-time updates
         message_queue = queue.Queue()
         
@@ -441,6 +503,25 @@ async def start_call(request: CallStartRequest, background_tasks: BackgroundTask
                     print(f"[In-Call Calendly Dispatch Error] {err}")
 
         pipeline.on_human_transfer = handle_in_call_transfer
+
+        # Attach safety WebSocket broadcast callback
+        def handle_safety_ws_event(event_payload: dict):
+            if session_id in active_connections:
+                for ws in list(active_connections[session_id]):
+                    try:
+                        if main_loop and main_loop.is_running():
+                            asyncio.run_coroutine_threadsafe(
+                                ws.send_json({
+                                    "type": "safety_event",
+                                    "sessionId": session_id,
+                                    "event": event_payload,
+                                }),
+                                main_loop,
+                            )
+                    except Exception:
+                        pass
+
+        pipeline.on_safety_event = handle_safety_ws_event
         
         return CallStartResponse(
             sessionId=session_id,
@@ -450,6 +531,8 @@ async def start_call(request: CallStartRequest, background_tasks: BackgroundTask
             openingPitch=opening_pitch,
         )
         
+    except HTTPException:
+        raise
     except Exception as e:
         print(f"[ERROR] Failed to initialize call: {e}")
         raise HTTPException(status_code=500, detail=f"Failed to initialize call: {str(e)}")
@@ -467,6 +550,27 @@ async def launch_voice_call(session_id: str):
     
     if session["status"] != "ready":
         raise HTTPException(status_code=400, detail=f"Call already {session['status']}")
+
+    # Re-verify blocklist immediately before launching in case block occurred after session creation
+    pipeline_ref = session.get("pipeline")
+    if pipeline_ref and getattr(pipeline_ref, "safety_business_id", None) and getattr(pipeline_ref, "safety_caller_phone", None):
+        from app.db.database import SessionLocal
+        from app.services.safety.telephony_hook import CallerBlockedError, ensure_outbound_allowed
+        db_launch = SessionLocal()
+        try:
+            try:
+                ensure_outbound_allowed(
+                    db=db_launch,
+                    business_id=pipeline_ref.safety_business_id,
+                    caller_phone=pipeline_ref.safety_caller_phone,
+                    context_label="browser_voice_call_launch",
+                )
+            except CallerBlockedError as blocked_err:
+                session["status"] = "cancelled"
+                session["skip_reason"] = str(blocked_err)
+                raise HTTPException(status_code=403, detail=str(blocked_err))
+        finally:
+            db_launch.close()
     
     try:
         session["status"] = "connecting"
