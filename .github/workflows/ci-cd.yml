@@ -99,7 +99,7 @@ jobs:
 
       - name: Verify FastAPI app startup and registered routes
         run: |
-          python -c "import sys; sys.path.insert(0, 'backend'); import api_server; paths = {getattr(r, 'path', None) for r in api_server.app.routes}; assert '/api/caller-safety/settings' in paths; assert '/api/caller-safety/violations' in paths; assert '/api/caller-safety/blocklist' in paths; print('FastAPI route check passed:', len(paths), 'routes')"
+          python -u -c "import sys; sys.path.insert(0, 'backend'); from app.api.api import api_router; import api_server; paths = set(api_server.app.openapi()['paths'].keys()); assert '/api/caller-safety/settings' in paths; assert '/api/caller-safety/violations' in paths; assert '/api/caller-safety/blocklist' in paths; print('FastAPI route check passed:', len(paths), 'paths')"
 
       - name: Run Caller Safety & Multilingual Evaluation suites
         run: |
