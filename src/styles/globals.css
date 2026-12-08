@@ -203,6 +203,27 @@
   }
 }
 
+/* Intro-only viewport sizing. The landing page below the curtain keeps its
+   existing layout; the dynamic viewport units only prevent mobile browser UI
+   from leaving a clipped video or curtain edge. */
+.intro-stage {
+  height: 100dvh;
+  min-height: 100svh;
+  max-height: 100lvh;
+}
+
+.intro-video-fallback {
+  height: 100dvh;
+  min-height: 100svh;
+}
+
+@media (max-width: 767px) {
+  .intro-continue-button {
+    min-width: 48px;
+    min-height: 48px;
+  }
+}
+
 @layer utilities {
   .text-display {
     font-size: 2.25rem;

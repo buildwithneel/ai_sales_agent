@@ -86,6 +86,7 @@ export const CurtainIntro: React.FC<CurtainIntroProps> = ({ onComplete }) => {
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const stateRef = useRef<CurtainState>('RAISED');
   const dropTriggeredRef = useRef(false);
+  const dropRequestedRef = useRef(false);
   const touchStartRef = useRef<{ x: number; y: number } | null>(null);
   const completedCallbackRef = useRef(onComplete);
 
@@ -133,13 +134,24 @@ export const CurtainIntro: React.FC<CurtainIntroProps> = ({ onComplete }) => {
     });
   }, []);
 
+  // A user can press Enter or finish the video while the lazy WebGL chunk is
+  // still loading. Keep that intent until the curtain is mounted instead of
+  // revealing the page immediately and skipping the transition.
+  useEffect(() => {
+    if (!dropRequestedRef.current || (!webglUnsupported && !silkChunkReady)) return;
+    if (canAcceptUserControls(stateRef.current)) {
+      dropRequestedRef.current = false;
+      dispatch('DROP_CURTAIN');
+    }
+  }, [dispatch, silkChunkReady, webglUnsupported]);
+
   const triggerDrop = useCallback(() => {
     if (!canAcceptUserControls(stateRef.current)) return;
-    if (!webglUnsupported && !silkChunkReady) {
-      completedCallbackRef.current();
-      return;
+    dropRequestedRef.current = true;
+    if (webglUnsupported || silkChunkReady) {
+      dropRequestedRef.current = false;
+      dispatch('DROP_CURTAIN');
     }
-    dispatch('DROP_CURTAIN');
   }, [dispatch, webglUnsupported, silkChunkReady]);
 
   useEffect(() => {
@@ -222,7 +234,7 @@ export const CurtainIntro: React.FC<CurtainIntroProps> = ({ onComplete }) => {
 
   return (
     <div
-      className="fixed inset-0 z-50 overflow-hidden select-none touch-none overscroll-y-contain"
+      className="intro-stage fixed inset-0 z-50 w-full overflow-hidden select-none touch-none overscroll-y-contain"
       role="region"
       aria-label="Vidur AI Sales OS White Silk Stage Introduction"
       onTouchStart={handleTouchStart}
