@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Play, Volume2, VolumeX } from 'lucide-react';
+import { ArrowRight, Play, Volume2, VolumeX } from 'lucide-react';
 import introVideoSrc from '../../../video/index.mp4';
 
 interface IntroVideoProps {
@@ -240,7 +240,7 @@ export const IntroVideo: React.FC<IntroVideoProps> = ({
     <>
       {visualFallback ? (
         <div
-          className="fixed inset-0 z-20 pointer-events-none transition-transform duration-1000 ease-in overflow-hidden bg-white"
+          className="intro-video-fallback fixed inset-0 z-20 pointer-events-none transition-transform duration-1000 ease-in overflow-hidden bg-white"
           style={{
             transform: fallbackDropping ? 'translateY(105%)' : 'translateY(0%)',
           }}
@@ -272,6 +272,17 @@ export const IntroVideo: React.FC<IntroVideoProps> = ({
               <span>Audio On</span>
             </>
           )}
+        </button>
+      )}
+
+      {showControls && !autoplayBlocked && !loadFailed && (
+        <button
+          type="button"
+          onClick={onVideoEnded}
+          aria-label="Continue to Vidur"
+          className="intro-continue-button fixed bottom-[max(1.25rem,env(safe-area-inset-bottom))] right-4 sm:right-6 z-40 inline-flex items-center justify-center rounded-full bg-white/90 p-3 text-slate-900 shadow-lg backdrop-blur-md transition-transform hover:scale-105 active:scale-95"
+        >
+          <ArrowRight className="h-5 w-5" aria-hidden="true" />
         </button>
       )}
 

@@ -361,6 +361,7 @@ export const SilkCurtain: React.FC<SilkCurtainProps> = ({
       updateVideoTextureBindAndUV();
     };
     window.addEventListener('resize', handleResize);
+    window.visualViewport?.addEventListener('resize', handleResize);
 
     const animate = (now: number) => {
       rafId = 0;
@@ -430,6 +431,7 @@ export const SilkCurtain: React.FC<SilkCurtainProps> = ({
       stopLoop();
       document.removeEventListener('visibilitychange', handleVisibilityChange);
       window.removeEventListener('resize', handleResize);
+      window.visualViewport?.removeEventListener('resize', handleResize);
       renderer.domElement.removeEventListener('webglcontextlost', handleContextLost);
 
       applyVideoCoverRef.current = null;
