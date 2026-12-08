@@ -370,10 +370,12 @@ class CalendlyService:
         resolved_server_url = TwilioService.get_public_base_url(fallback_url=server_base_url)
         is_public_tunnel = False
         if resolved_server_url:
+            from urllib.parse import urlparse
             clean = resolved_server_url.strip().lower()
-            if clean.startswith("https://") and not any(
-                h in clean for h in ("localhost", "127.0.0.1", "0.0.0.0", "app.vidur.in", "vidur.in")
-            ):
+            parsed_host = (urlparse(clean).hostname or "").lower()
+            if clean.startswith("https://") and parsed_host and parsed_host not in (
+                "localhost", "127.0.0.1", "::1", "app.vidur.in", "vidur.in"
+            ) and not parsed_host.startswith("0."):
                 is_public_tunnel = True
 
         if is_public_tunnel:
@@ -387,7 +389,7 @@ class CalendlyService:
 
         # Dispatch real Twilio SMS
         sms_res = TwilioService.send_sms(to_phone=phone, body=sms_text)
-        logger.info(f"[Calendly Service] Sent SMS to {phone} (SID: {sms_res.get('sid')}): {dispatch_link}")
+        logger.info(f"[Calendly Service] Sent SMS to {TwilioService._mask_phone(phone)} (SID: {sms_res.get('sid')}): {dispatch_link}")
 
         # Dispatch Calendly Invite via Email using the resolved, non-dummy target_email
         email_delivery_id = None

@@ -352,7 +352,9 @@ class TwilioService:
 
         # LIVE TWILIO CALL DISPATCH
         if cls.is_live_configured():
-            if any(local in base_url.lower() for local in ("localhost", "127.0.0.1", "0.0.0.0")):
+            from urllib.parse import urlparse
+            base_host = (urlparse(base_url).hostname or "").strip().lower()
+            if not base_host or base_host in ("localhost", "127.0.0.1", "::1") or base_host.startswith("0."):
                 raise ValueError(
                     f"Live Twilio calls require a public HTTPS webhook URL (resolved: '{base_url}'). "
                     "Set TWILIO_WEBHOOK_BASE_URL in backend/.env to your Render URL or an active ngrok/cloudflared tunnel URL."

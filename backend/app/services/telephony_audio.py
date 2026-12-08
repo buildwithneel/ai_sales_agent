@@ -7,6 +7,7 @@ and serves broadcast-quality WAV audio streams to Twilio via <Play>.
 
 import io
 import os
+import tempfile
 import time
 import uuid
 import logging
@@ -52,8 +53,8 @@ def cleanup_audio_cache():
             _AUDIO_CACHE.pop(k, None)
 
 
-AUDIO_DISK_CACHE_DIR = "/tmp/ai_sales_audio"
-os.makedirs(AUDIO_DISK_CACHE_DIR, exist_ok=True)
+AUDIO_DISK_CACHE_DIR = os.getenv("AUDIO_CACHE_DIR") or os.path.join(tempfile.gettempdir(), "ai_sales_audio")
+os.makedirs(AUDIO_DISK_CACHE_DIR, mode=0o700, exist_ok=True)
 
 
 def store_audio_bytes(wav_bytes: bytes, text: str = "") -> str:
