@@ -5,9 +5,10 @@ websockets>=12.0
 python-multipart>=0.0.6
 pydantic>=2.4.0
 pydantic-settings>=2.0.0
+email-validator>=2.0.0
 
 # Database & Storage (Render PostgreSQL & Local SQLite)
-sqlalchemy>=2.0.0
+sqlalchemy>=2.0.0,<2.1.0
 psycopg2-binary>=2.9.9
 
 # Security & Authentication (JWT & Password Hashing)

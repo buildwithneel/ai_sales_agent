@@ -287,3 +287,90 @@ class CampaignService:
             industry=lead.industry if lead else None,
             intent_score=lead.intent_score if lead else None,
         )
+
+    @staticmethod
+    def dial_campaign_leads(
+        db: Session,
+        campaign_id: UUID,
+        owner_id: UUID,
+        language: str = "en",
+        webhook_base_url: Optional[str] = None,
+    ) -> dict:
+        """
+        Executes outbound campaign dialing across queued/eligible campaign leads.
+        Skips any blocked caller phone numbers with a clear safety reason and
+        continues dialing all other eligible campaign leads.
+        """
+        from app.services.safety.telephony_hook import CallerBlockedError
+        from app.services.telephony_service import TelephonyService
+
+        camp = db.scalars(
+            select(Campaign).where(Campaign.id == campaign_id, Campaign.owner_id == owner_id)
+        ).first()
+        if not camp:
+            raise ValueError(f"Campaign with ID {campaign_id} not found.")
+
+        rows = db.execute(
+            select(CampaignLead, Lead)
+            .join(Lead, CampaignLead.lead_id == Lead.id)
+            .where(CampaignLead.campaign_id == camp.id)
+        ).all()
+
+        dialed = []
+        skipped = []
+        failed = []
+
+        for cl, lead in rows:
+            if cl.status not in ("QUEUED", "READY", "PENDING"):
+                continue
+            if not lead.contact_phone:
+                skipped.append({
+                    "lead_id": str(lead.id),
+                    "company_name": lead.company_name,
+                    "reason": "Missing contact_phone",
+                })
+                continue
+
+            try:
+                call = TelephonyService.dial_outbound(
+                    db=db,
+                    lead_id=lead.id,
+                    owner_id=owner_id,
+                    to_phone=lead.contact_phone,
+                    language=lead.preferred_language or language,
+                    webhook_base_url=webhook_base_url,
+                    custom_pitch=cl.custom_opening_hook,
+                )
+                cl.status = "CONTACTED"
+                dialed.append({
+                    "lead_id": str(lead.id),
+                    "call_id": str(call.id),
+                    "phone": lead.contact_phone,
+                    "status": call.status,
+                })
+            except CallerBlockedError as blocked_err:
+                cl.status = "SKIPPED_BLOCKED"
+                skipped.append({
+                    "lead_id": str(lead.id),
+                    "company_name": lead.company_name,
+                    "phone": lead.contact_phone,
+                    "status": "skipped_blocked",
+                    "reason": str(blocked_err),
+                })
+            except Exception as err:
+                failed.append({
+                    "lead_id": str(lead.id),
+                    "company_name": lead.company_name,
+                    "reason": str(err),
+                })
+
+        db.commit()
+        return {
+            "campaign_id": str(camp.id),
+            "dialed_count": len(dialed),
+            "skipped_count": len(skipped),
+            "failed_count": len(failed),
+            "dialed": dialed,
+            "skipped": skipped,
+            "failed": failed,
+        }

@@ -10,6 +10,7 @@ from app.db.models.lead import Lead
 from app.schemas.call import CallCreate, CallUpdate
 from app.schemas.webhook import CallWebhookPayload, CallWebhookResponse
 from app.services.call_lifecycle import validate_call_transition
+from app.services.safety.telephony_hook import ensure_outbound_allowed
 
 
 class CallService:
@@ -27,9 +28,19 @@ class CallService:
         if not lead:
             raise ValueError(f"Lead with ID {call_in.lead_id} does not exist.")
 
+        status_str = call_in.status.value if hasattr(call_in.status, "value") else str(call_in.status)
+        if status_str.lower() in ("scheduled", "in_progress", "queued", "dialing") and lead.contact_phone:
+            ensure_outbound_allowed(
+                db=db,
+                business_id=lead.business_id,
+                caller_phone=lead.contact_phone,
+                context_label="create_call",
+                actor_id=owner_id,
+            )
+
         call = Call(
             lead_id=call_in.lead_id,
-            status=call_in.status.value if hasattr(call_in.status, "value") else str(call_in.status),
+            status=status_str,
             language=call_in.language,
             duration=call_in.duration,
             transcript=call_in.transcript,  # Raw storage, no AI analysis performed

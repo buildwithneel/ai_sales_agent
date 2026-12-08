@@ -13,6 +13,7 @@ import {
   Sparkles,
   Briefcase,
   ShieldAlert,
+  ShieldCheck,
   Settings,
   ChevronLeft,
   ChevronRight,
@@ -221,13 +222,27 @@ export const Sidebar: React.FC<SidebarProps> = ({
         )}
       </nav>
 
-      {/* Footer Area: Settings & User Profile */}
-      <div className="p-3 border-t border-border bg-surface shrink-0">
+      {/* Footer Area: Settings -> AI Guardrails -> Caller Protection & User Profile */}
+      <div className="p-3 border-t border-border bg-surface shrink-0 space-y-0.5">
         <SidebarItem
           to="/settings"
           icon={<Settings className="w-4 h-4" />}
           label={t.navigation.settings}
           isCollapsed={isCollapsed}
+        />
+        <SidebarItem
+          to="/settings/guardrails"
+          icon={<ShieldAlert className="w-3.5 h-3.5" />}
+          label="AI Guardrails"
+          isCollapsed={isCollapsed}
+          subItem={!isCollapsed}
+        />
+        <SidebarItem
+          to="/settings/guardrails/caller-protection"
+          icon={<ShieldCheck className="w-3.5 h-3.5" />}
+          label="Caller Protection"
+          isCollapsed={isCollapsed}
+          subItem={!isCollapsed}
         />
       </div>
     </aside>

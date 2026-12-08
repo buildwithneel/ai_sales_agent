@@ -1,11 +1,11 @@
 import React, { useState, useEffect } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
-import { User, Building2, Users, CreditCard, ShieldCheck, ShieldAlert, Keyboard, LogOut, ChevronDown, Sun, Moon, Smartphone } from 'lucide-react';
+import { User, Building2, Users, CreditCard, ShieldCheck, ShieldAlert, Keyboard, LogOut, ChevronDown, Sun, Moon, Smartphone, PlusCircle } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
-import { mockUser } from '../../services/mockShellData';
 import { Avatar } from '../ui/Avatar';
 import { useTheme } from '../../context/ThemeContext';
 import { useAuth } from '../../context/AuthContext';
+import { useI18n } from '../../i18n/i18nContext';
 
 export interface UserMenuProps {
   onOpenShortcuts?: () => void;
@@ -14,13 +14,13 @@ export interface UserMenuProps {
 export const UserMenu: React.FC<UserMenuProps> = ({ onOpenShortcuts }) => {
   const [isOpen, setIsOpen] = useState(false);
   const navigate = useNavigate();
-  const { theme, setTheme, toggleTheme } = useTheme();
+  const { theme, setTheme } = useTheme();
   const { user, logout, isAdmin } = useAuth();
+  const { t } = useI18n();
 
-  // Fallback to mockUser when no real auth session (dev mode)
-  const displayName = user?.full_name || user?.email || mockUser.name;
-  const displayEmail = user?.email || mockUser.email;
-  const displayRole = user?.role || mockUser.role;
+  const displayName = user?.full_name || user?.email || 'Account';
+  const displayEmail = user?.email || '';
+  const displayRole = user?.role || 'sales_rep';
 
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
@@ -117,6 +117,14 @@ export const UserMenu: React.FC<UserMenuProps> = ({ onOpenShortcuts }) => {
               >
                 <User className="w-4 h-4 text-foreground-tertiary shrink-0" />
                 <span>My Profile</span>
+              </button>
+
+              <button
+                onClick={() => handleNavigate('/business/onboarding')}
+                className="w-full flex items-center gap-2.5 px-2.5 py-1.5 rounded-md text-xs text-primary hover:bg-primary/10 transition-colors text-left font-medium"
+              >
+                <PlusCircle className="w-4 h-4 shrink-0" />
+                <span>{t.businessRegistration?.registerAnother || 'Register New Business'}</span>
               </button>
 
               <button

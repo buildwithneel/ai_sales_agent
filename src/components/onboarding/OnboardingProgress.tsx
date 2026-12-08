@@ -44,7 +44,7 @@ export const OnboardingProgress: React.FC<OnboardingProgressProps> = ({
       </div>
 
       {/* Step Dots & Labels (Desktop / Tablet) */}
-      <nav aria-label="Onboarding Progress" className="hidden sm:grid grid-cols-9 gap-1.5 pt-1">
+      <nav aria-label="Onboarding Progress" className="hidden sm:grid grid-cols-7 gap-1.5 pt-1">
         {ONBOARDING_STEPS.map((step) => {
           const isCurrent = step.id === currentStep;
           const isCompleted = step.id < currentStep;

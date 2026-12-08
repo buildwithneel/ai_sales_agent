@@ -72,6 +72,16 @@ class PipelineOrchestrator:
         self.on_transcript = None   # Optional callback(speaker: str, text: str, language: str)
         self.on_human_transfer = None  # Optional callback(language: str)
         self.on_call_ended = None  # Optional callback(reason: str)
+        self.on_safety_event = None  # Optional callback(event_dict: dict)
+
+        # Caller Safety & AI Output Guardrail context
+        self.safety_business_id = None
+        self.safety_call_id = None
+        self.safety_lead_id = None
+        self.safety_caller_phone = None
+        self.safety_session_ref = None
+        self.safety_db_factory = None
+        self._last_agent_utterance = None
 
     def load_all(self):
         """Load all models into GPU (concurrent mode)."""
@@ -199,6 +209,18 @@ class PipelineOrchestrator:
             except Exception as ex:
                 print(f"[Callback Error] {ex}")
 
+        # ─── Caller Safety Check on finalized prospect speech ─────────
+        safety_handled = self._handle_caller_safety_turn(
+            transcript=transcript,
+            language=language,
+            stt_confidence=stt_result.get("confidence"),
+        )
+        if safety_handled:
+            if self._running:
+                self.audio.resume_recording()
+                self.vad.reset()
+            return
+
         # Check for human agent request (Calendly Link Dispatch)
         if self._is_human_transfer_requested(transcript):
             transfer_reply = self._get_calendly_transfer_reply(language)
@@ -305,12 +327,20 @@ class PipelineOrchestrator:
                 playback_thread = threading.Thread(target=gapless_player, daemon=True)
                 playback_thread.start()
 
-                # Feed sentences from LLM → TTS → audio_q
+                # Feed sentences from LLM → AI Output Guardrail → TTS → audio_q
                 collected_agent_sentences = []
                 def streaming_sentence_wrapper():
+                    suppressed_this_turn = False
                     for sentence in self.ai.generate_response_streaming(transcript, language):
-                        collected_agent_sentences.append(sentence)
-                        yield sentence
+                        safe_sentence = self._filter_ai_output(sentence, language)
+                        if safe_sentence != sentence:
+                            if not suppressed_this_turn:
+                                suppressed_this_turn = True
+                                collected_agent_sentences.append(safe_sentence)
+                                yield safe_sentence
+                            continue
+                        collected_agent_sentences.append(safe_sentence)
+                        yield safe_sentence
 
                 self.tts.synthesize_streaming_turn(
                     streaming_sentence_wrapper(),
@@ -321,6 +351,7 @@ class PipelineOrchestrator:
 
                 # Notify transcript listener of agent response
                 full_agent_text = " ".join(collected_agent_sentences).strip()
+                self._last_agent_utterance = full_agent_text or self._last_agent_utterance
                 if self.on_transcript and full_agent_text:
                     try:
                         self.on_transcript("agent", full_agent_text, language)
@@ -345,14 +376,19 @@ class PipelineOrchestrator:
 
             else:
                 # Non-streaming fallback
-                response = self.ai.generate_response(transcript, language)
+                if hasattr(self.ai, "generate_response"):
+                    response = self.ai.generate_response(transcript, language)
+                else:
+                    response = " ".join(list(self.ai.think(transcript, detected_language=language))).strip()
+                response = self._filter_ai_output(response, language)
+                self._last_agent_utterance = response or self._last_agent_utterance
                 print(f"🤖 Agent [{language}]: {response}")
                 if self.on_transcript and response:
                     try:
                         self.on_transcript("agent", response, language)
                     except Exception as ex:
                         print(f"[Callback Error] {ex}")
-                self._speak_text(response, language)
+                self._speak_text(response, language, already_filtered=True)
 
                 if self._is_exit_phrase(transcript) or self._is_farewell_response(response):
                     print(f"\n🛑 [Pipeline] Farewell concluded ('{response[:40]}...'). Cutting call now.")
@@ -379,11 +415,148 @@ class PipelineOrchestrator:
             self.audio.resume_recording()
             self.vad.reset()
 
-    def _speak_text(self, text: str, language: str = "en"):
+    def _filter_ai_output(self, text: str, language: str = "en") -> str:
+        """Inspect AI text before TTS/playback; suppress unsafe content and log AI incident."""
+        if not text or not text.strip():
+            return text
+        try:
+            from app.services.safety.ai_guardrail_service import AIOutputGuardrailService
+            guard = AIOutputGuardrailService()
+            db = None
+            if self.safety_business_id is not None:
+                if self.safety_db_factory is not None:
+                    db = self.safety_db_factory()
+                else:
+                    from app.db.database import SessionLocal
+                    db = SessionLocal()
+            try:
+                ctx = [
+                    {"speaker": t.role, "text": t.text}
+                    for t in (self.ai.memory.turns[-3:] if getattr(self.ai, "memory", None) else [])
+                ]
+                decision = guard.inspect_and_filter(
+                    text=text,
+                    language=language,
+                    db=db,
+                    business_id=self.safety_business_id,
+                    call_id=self.safety_call_id,
+                    lead_id=self.safety_lead_id,
+                    call_session_ref=self.safety_session_ref,
+                    caller_phone=self.safety_caller_phone,
+                    context_window=ctx,
+                )
+                if decision.suppressed and self.on_safety_event:
+                    try:
+                        self.on_safety_event({
+                            "action": "ai_output_suppressed",
+                            "incident_id": str(decision.incident_id) if decision.incident_id else None,
+                            "reason": decision.reason,
+                        })
+                    except Exception:
+                        pass
+                return decision.output_text
+            finally:
+                if db is not None:
+                    db.close()
+        except Exception as exc:
+            print(f"[AI Guardrail Notice] {exc}")
+            try:
+                from app.services.safety.ai_guardrail_service import AIOutputGuardrailService
+                return AIOutputGuardrailService().inspect_and_filter(text=text, language=language, db=None).output_text
+            except Exception:
+                return text
+
+    def _handle_caller_safety_turn(
+        self,
+        transcript: str,
+        language: str = "en",
+        stt_confidence: float = None,
+    ) -> bool:
+        """
+        Evaluates finalized caller transcript for safety enforcement.
+        Returns True if the turn was handled by a safety warning or termination.
+        """
+        if self.safety_business_id is None:
+            return False
+        try:
+            from app.services.safety.policy_service import CallerSafetyPolicyService
+            if self.safety_db_factory is not None:
+                db = self.safety_db_factory()
+            else:
+                from app.db.database import SessionLocal
+                db = SessionLocal()
+            try:
+                ctx = [
+                    {"speaker": t.role, "text": t.text}
+                    for t in (self.ai.memory.turns[-3:] if getattr(self.ai, "memory", None) else [])
+                ]
+                policy = CallerSafetyPolicyService()
+                decision = policy.evaluate_caller_utterance(
+                    db=db,
+                    business_id=self.safety_business_id,
+                    caller_phone=self.safety_caller_phone,
+                    text=transcript,
+                    call_id=self.safety_call_id,
+                    lead_id=self.safety_lead_id,
+                    call_session_ref=self.safety_session_ref,
+                    raw_speaker="caller",
+                    speaker_confidence=0.90,
+                    stt_confidence=stt_confidence,
+                    recent_agent_utterance=self._last_agent_utterance,
+                    language_hint=language,
+                    context_window=ctx,
+                )
+            finally:
+                db.close()
+
+            if decision.action == "warn" and decision.warning_message:
+                print(f"\n⚠️ [Caller Safety Warning] {decision.warning_message}")
+                if self.on_transcript:
+                    try:
+                        self.on_transcript("agent", decision.warning_message, language)
+                    except Exception:
+                        pass
+                if self.on_safety_event:
+                    try:
+                        self.on_safety_event(decision.to_dict())
+                    except Exception:
+                        pass
+                self._speak_text(decision.warning_message, language, already_filtered=True)
+                return True
+
+            if decision.action == "terminate_and_block":
+                term_msg = decision.termination_message or "Ending the call now."
+                print(f"\n🛑 [Caller Safety Termination] {term_msg}")
+                if self.on_transcript:
+                    try:
+                        self.on_transcript("agent", term_msg, language)
+                    except Exception:
+                        pass
+                if self.on_safety_event:
+                    try:
+                        self.on_safety_event(decision.to_dict())
+                    except Exception:
+                        pass
+                self._speak_text(term_msg, language, already_filtered=True)
+                self._running = False
+                self.audio.stop_recording()
+                if self.on_call_ended and callable(self.on_call_ended):
+                    try:
+                        self.on_call_ended("safety_terminated")
+                    except Exception:
+                        pass
+                return True
+        except Exception as exc:
+            print(f"[Caller Safety Notice] {exc}")
+        return False
+
+    def _speak_text(self, text: str, language: str = "en", already_filtered: bool = False):
         """Synthesize and play a single text block (non-streaming)."""
+        safe_text = text if already_filtered else self._filter_ai_output(text, language)
+        self._last_agent_utterance = safe_text or self._last_agent_utterance
         self._is_speaking = True
         try:
-            audio = self.tts.synthesize(text, language)
+            audio = self.tts.synthesize(safe_text, language)
             self.audio.play_audio(audio, config.TTS_SAMPLE_RATE, blocking=True)
         except Exception as e:
             print(f"[TTS Error] {e}")

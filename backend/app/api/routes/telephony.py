@@ -11,6 +11,7 @@ import os
 import json
 import uuid
 import base64
+import hashlib
 import logging
 from typing import Any, Dict, Optional, Tuple, Union
 from uuid import UUID
@@ -30,6 +31,12 @@ from app.services.telephony_service import TelephonyService
 from app.services.twilio_service import TwilioService
 from app.services.call_service import CallService
 from app.services.calendly_service import CalendlyService
+from app.services.safety import (
+    CallerBlockedError,
+    CallerSafetyPolicyService,
+    filter_ai_speech_output,
+    parse_call_transcript_context,
+)
 from app.services.telephony_audio import (
     synthesize_speech_to_wav,
     get_audio_bytes,
@@ -199,6 +206,8 @@ def dial_outbound(
             custom_pitch=request.custom_pitch,
         )
         return call
+    except CallerBlockedError as e:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=str(e))
     except ValueError as e:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
 
@@ -254,6 +263,46 @@ def hangup_call(
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
 
 
+@router.post("/calls/{call_id}/redial", response_model=CallResponse, status_code=status.HTTP_201_CREATED, summary="Redial a previous call session (enforces caller safety blocklist)")
+def redial_call(
+    call_id: UUID,
+    req: Request,
+    current_user: AuthenticatedUser = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    try:
+        base_url = TwilioService.get_public_base_url(fallback_url=str(req.base_url))
+        return TelephonyService.redial_call(
+            db=db,
+            call_id=call_id,
+            owner_id=current_user.id,
+            webhook_base_url=base_url,
+        )
+    except CallerBlockedError as e:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=str(e))
+    except ValueError as e:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
+
+
+@router.post("/scheduled/{call_id}/dispatch", summary="Dispatch a scheduled retry/callback call (skips blocked callers cleanly)")
+def dispatch_scheduled_call(
+    call_id: UUID,
+    req: Request,
+    current_user: AuthenticatedUser = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    try:
+        base_url = TwilioService.get_public_base_url(fallback_url=str(req.base_url))
+        return TelephonyService.dispatch_scheduled_call(
+            db=db,
+            call_id=call_id,
+            owner_id=current_user.id,
+            webhook_base_url=base_url,
+        )
+    except ValueError as e:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
+
+
 @router.post("/twilio/sms", summary="Send SMS follow-up via Twilio")
 def send_twilio_sms(
     request: SendSmsRequest,
@@ -295,6 +344,11 @@ async def twilio_voice_webhook(
             form_data = await request.form()
         except Exception:
             pass
+
+    if TwilioService.is_live_configured():
+        tw_sig = request.headers.get("X-Twilio-Signature") or request.headers.get("x-twilio-signature")
+        if not TwilioService.validate_webhook_signature(str(request.url), dict(form_data), tw_sig):
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Invalid Twilio webhook signature")
 
     call_sid = form_data.get("CallSid")
     answered_by = form_data.get("AnsweredBy", "")
@@ -379,6 +433,24 @@ async def twilio_voice_webhook(
             brain.memory.add_turn("agent", opening_pitch, lang)
         brain._prev_language = lang
 
+        try:
+            opening_guard = filter_ai_speech_output(
+                text=opening_pitch,
+                language=lang,
+                db=db,
+                business_id=call.lead.business_id if (call and call.lead) else None,
+                call_id=call.id if call else None,
+                lead_id=call.lead_id if call else None,
+                caller_phone=(call.metadata_json or {}).get("destination_phone") if call else None,
+            )
+            opening_pitch = opening_guard.output_text
+        except Exception as guard_err:
+            logger.warning(f"[Twilio Voice Safety] Guardrail notice (falling back to stateless filter): {guard_err}")
+            try:
+                opening_pitch = filter_ai_speech_output(text=opening_pitch, language=lang, db=None).output_text
+            except Exception:
+                pass
+
         audio_id, _ = synthesize_speech_to_wav(opening_pitch, language=lang)
 
     audio_url = f"{base_url}/api/telephony/audio/{audio_id}.wav"
@@ -426,6 +498,11 @@ async def twilio_gather_webhook(
         form_data = await request.form()
     except Exception:
         pass
+
+    if TwilioService.is_live_configured():
+        tw_sig = request.headers.get("X-Twilio-Signature") or request.headers.get("x-twilio-signature")
+        if not TwilioService.validate_webhook_signature(str(request.url), dict(form_data), tw_sig):
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Invalid Twilio webhook signature")
 
     speech_result = (form_data.get("SpeechResult") or "").strip()
     call_sid = form_data.get("CallSid")
@@ -508,7 +585,89 @@ async def twilio_gather_webhook(
         )
         return Response(content=twiml, media_type="application/xml")
 
-    # 3. Check if user requested to cut/end/hangup the call
+    # 3. Caller Safety Check on finalized prospect speech + Check exit/transfer intents
+    lower_speech = speech_result.lower()
+    safety_handled = False
+    should_hangup = False
+    outcome = None
+    ai_reply = ""
+
+    business_id = call.lead.business_id if (call and call.lead) else None
+    caller_phone = (
+        (call.metadata_json or {}).get("destination_phone")
+        if call and isinstance(call.metadata_json, dict)
+        else None
+    ) or (call.lead.contact_phone if (call and call.lead) else None) or form_data.get("From")
+
+    if business_id:
+        seq_num = (
+            form_data.get("SequenceNumber")
+            or request.headers.get("I-Twilio-Idempotency-Token")
+            or request.headers.get("X-Twilio-Idempotency-Token")
+            or request.headers.get("Idempotency-Key")
+        )
+        dedupe_key = (
+            f"twilio:{call_sid or (call.id if call else 'anon')}:{seq_num}"
+            if seq_num
+            else None
+        )
+        stt_conf_raw = form_data.get("Confidence")
+        try:
+            stt_conf = float(stt_conf_raw) if stt_conf_raw is not None else None
+        except (TypeError, ValueError):
+            stt_conf = None
+
+        raw_speaker = str(form_data.get("Speaker") or "caller").strip()
+        spk_conf_raw = form_data.get("SpeakerConfidence")
+        try:
+            spk_conf = float(spk_conf_raw) if spk_conf_raw is not None else 0.95
+        except (TypeError, ValueError):
+            spk_conf = 0.0
+        is_mixed_audio = str(form_data.get("IsMixedAudio") or "").strip().lower() in ("true", "1", "yes")
+
+        ctx_turns = parse_call_transcript_context(call.transcript if call else None, limit=3)
+        recent_agent = next((t["text"] for t in reversed(ctx_turns) if t["speaker"] == "agent"), None)
+
+        try:
+            safety_policy = CallerSafetyPolicyService()
+            safety_decision = safety_policy.evaluate_caller_utterance(
+                db=db,
+                business_id=business_id,
+                caller_phone=caller_phone,
+                text=speech_result,
+                call_id=call.id if call else None,
+                lead_id=call.lead_id if call else None,
+                call_session_ref=call_sid or (str(call.id) if call else None),
+                raw_speaker=raw_speaker,
+                speaker_confidence=spk_conf,
+                stt_confidence=stt_conf,
+                is_mixed_audio=is_mixed_audio,
+                recent_agent_utterance=recent_agent,
+                language_hint=current_lang,
+                context_window=ctx_turns,
+                dedupe_key=dedupe_key,
+            )
+
+            if safety_decision.action == "terminate_and_block":
+                safety_handled = True
+                should_hangup = True
+                outcome = "safety_terminated"
+                ai_reply = safety_decision.termination_message or "Ending this call now."
+                if call and call.provider_call_id:
+                    try:
+                        TwilioService.hangup_call(call.provider_call_id)
+                    except Exception as hang_err:
+                        logger.warning(f"[Twilio Safety] Hangup notification warning: {hang_err}")
+            elif safety_decision.action == "warn":
+                safety_handled = True
+                should_hangup = False
+                outcome = None
+                ai_reply = safety_decision.warning_message or "Please keep the conversation respectful."
+        except Exception as safety_err:
+            # Classification/policy failure must NEVER crash an active live call
+            logger.warning(f"[Twilio Safety] Policy evaluation error (continuing call safely): {safety_err}")
+
+    # Check if user requested to cut/end/hangup the call
     cut_call_keywords = [
         # English
         "cut the call", "cut call", "cut this call", "cut it", "cut phone", "cut the phone", "cut",
@@ -546,8 +705,10 @@ async def twilio_gather_webhook(
         ]
         is_cut_call = any(re.search(pat, lower_speech) for pat in patterns)
 
-    if is_cut_call:
-        logger.info(f"[Twilio Gather] User requested to cut call: '{speech_result}'. Disconnecting gracefully.")
+    if safety_handled:
+        pass
+    elif is_cut_call:
+        logger.info(f"[Twilio Gather] User requested to cut call (chars={len(speech_result)}). Disconnecting gracefully.")
         should_hangup = True
         outcome = "call_ended_by_user"
 
@@ -562,7 +723,7 @@ async def twilio_gather_webhook(
 
     # 4. Check for human agent request (Calendly Link Dispatch)
     elif is_human_transfer_requested(speech_result):
-        logger.info(f"[Twilio Gather] Human transfer requested by prospect: '{speech_result}'. Dispatching Calendly link SMS.")
+        logger.info(f"[Twilio Gather] Human transfer requested by prospect (chars={len(speech_result)}). Dispatching Calendly link SMS.")
         should_hangup = True
         outcome = "human_transfer_requested"
 
@@ -595,7 +756,7 @@ async def twilio_gather_webhook(
         if pitch and not any(t.role == "agent" for t in brain.memory.turns):
             brain.memory.add_turn("agent", pitch, current_lang)
         brain._prev_language = current_lang
-        logger.info(f"[Twilio Gather] Prospect [{current_lang}]: '{speech_result}'. Generating LLM response with internal brain...")
+        logger.info(f"[Twilio Gather] Prospect [{current_lang}] speech received (chars={len(speech_result)}). Generating LLM response with internal brain...")
 
         try:
             sentences = list(brain.think(speech_result, detected_language=current_lang))
@@ -624,7 +785,35 @@ async def twilio_gather_webhook(
         elif any(k in text_lower for k in ["demo", "yes", "sure", "book", "schedule", "pricing", "interested"]):
             outcome = "meeting_booked"
 
-    # 6. Synthesize response using YOUR internal TTSEngine (Sarvam Bulbul v4 / Edge-TTS)
+    # 6. AI Output Guardrail check BEFORE TTS synthesis (never penalizes caller for AI incidents)
+    if not safety_handled and ai_reply:
+        ctx_for_ai = parse_call_transcript_context(call.transcript if call else None, limit=3)
+        try:
+            ai_guard = filter_ai_speech_output(
+                text=ai_reply,
+                language=current_lang,
+                db=db,
+                business_id=business_id,
+                call_id=call.id if call else None,
+                lead_id=call.lead_id if call else None,
+                call_session_ref=call_sid or (str(call.id) if call else None),
+                caller_phone=caller_phone,
+                context_window=ctx_for_ai,
+            )
+            ai_reply = ai_guard.output_text
+        except Exception as ai_guard_err:
+            logger.warning(f"[Twilio Safety] AI guardrail fallback (stateless): {ai_guard_err}")
+            try:
+                ai_reply = filter_ai_speech_output(
+                    text=ai_reply,
+                    language=current_lang,
+                    db=None,
+                    context_window=ctx_for_ai,
+                ).output_text
+            except Exception:
+                pass
+
+    # 7. Synthesize response using YOUR internal TTSEngine (Sarvam Bulbul v4 / Edge-TTS)
     audio_id, _ = synthesize_speech_to_wav(ai_reply, language=current_lang)
     audio_url = f"{base_url}/api/telephony/audio/{audio_id}.wav"
 
@@ -831,6 +1020,8 @@ def drop_voicemail(
             custom_message=request.custom_message,
         )
         return call
+    except CallerBlockedError as e:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=str(e))
     except ValueError as e:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
 
@@ -869,5 +1060,7 @@ def schedule_callback(
             notes=request.notes,
         )
         return call
+    except CallerBlockedError as e:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=str(e))
     except ValueError as e:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))

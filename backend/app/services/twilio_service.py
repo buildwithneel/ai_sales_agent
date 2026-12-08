@@ -160,6 +160,38 @@ class TwilioService:
         return True
 
     @classmethod
+    def validate_webhook_signature(
+        cls,
+        request_url: str,
+        params: Dict[str, Any],
+        signature: Optional[str],
+    ) -> bool:
+        """
+        Verifies Twilio X-Twilio-Signature using RequestValidator when live
+        Twilio credentials are configured. In local mock/test mode (not live),
+        unsigned webhooks are allowed.
+        """
+        if not cls.is_live_configured():
+            return True
+        creds = cls.get_credentials()
+        auth_token = creds.get("auth_token")
+        if not auth_token or not signature:
+            return False
+        try:
+            from twilio.request_validator import RequestValidator
+            validator = RequestValidator(auth_token)
+            clean_params = {str(k): str(v) for k, v in (params or {}).items()}
+            if validator.validate(request_url, clean_params, signature):
+                return True
+            if request_url.startswith("http://"):
+                https_url = "https://" + request_url[len("http://"):]
+                return bool(validator.validate(https_url, clean_params, signature))
+            return False
+        except Exception as exc:
+            logger.warning(f"[Twilio] Webhook signature validation error: {type(exc).__name__}")
+            return False
+
+    @classmethod
     def get_client(cls) -> Optional[Any]:
         """Instantiates a Twilio REST Client if live credentials are configured."""
         if not TWILIO_AVAILABLE or not cls.is_live_configured():

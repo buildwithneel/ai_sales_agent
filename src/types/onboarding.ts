@@ -19,6 +19,8 @@ export interface BusinessBasicsData {
   industry: string;
   companySize: CompanySizeTier;
   location: string;
+  contactEmail?: string;
+  contactPhone?: string;
   operatingRegions: string[];
 }
 
@@ -96,10 +98,11 @@ export interface OnboardingFormData {
   targetMarket: TargetMarketData;
   salesPreferences: SalesPreferencesData;
   documents: KnowledgeDocument[];
+  additionalContext?: string;
   aiProfile?: GeneratedBusinessProfile;
 }
 
-export type OnboardingStepId = 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9;
+export type OnboardingStepId = 1 | 2 | 3 | 4 | 5 | 6 | 7;
 
 export interface OnboardingStepMeta {
   id: OnboardingStepId;

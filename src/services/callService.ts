@@ -10,6 +10,14 @@ function getApiBaseUrl(): string {
   return envUrl.replace(/\/+$/, '');
 }
 
+function getStoredAuthToken(): string | null {
+  try {
+    return sessionStorage.getItem('vidur_auth_token') || localStorage.getItem('token');
+  } catch {
+    return null;
+  }
+}
+
 const API_BASE_URL = getApiBaseUrl();
 
 export interface CallStartRequest {
@@ -280,11 +288,15 @@ class CallService {
    * Start a new call session
    */
   async startCall(request: CallStartRequest): Promise<CallStartResponse> {
+    const token = getStoredAuthToken();
+    const headers: Record<string, string> = {
+      'Content-Type': 'application/json',
+    };
+    if (token) headers['Authorization'] = `Bearer ${token}`;
+
     const response = await fetch(`${this.baseUrl}/api/call/start`, {
       method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-      },
+      headers,
       body: JSON.stringify(request),
     });
 
@@ -441,7 +453,7 @@ class CallService {
    * Get carrier telephony configuration & Twilio readiness
    */
   async getTelephonyConfig(): Promise<any> {
-    const token = localStorage.getItem('token');
+    const token = getStoredAuthToken();
     const headers: Record<string, string> = { 'Content-Type': 'application/json' };
     if (token) headers['Authorization'] = `Bearer ${token}`;
 
@@ -456,7 +468,7 @@ class CallService {
    * Verify Twilio account credentials directly against Twilio REST API
    */
   async verifyTwilio(): Promise<any> {
-    const token = localStorage.getItem('token');
+    const token = getStoredAuthToken();
     const headers: Record<string, string> = { 'Content-Type': 'application/json' };
     if (token) headers['Authorization'] = `Bearer ${token}`;
 
@@ -481,7 +493,7 @@ class CallService {
     enableAmd?: boolean;
     customPitch?: string;
   }): Promise<any> {
-    const token = localStorage.getItem('token');
+    const token = getStoredAuthToken();
     const headers: Record<string, string> = { 'Content-Type': 'application/json' };
     if (token) headers['Authorization'] = `Bearer ${token}`;
 
@@ -519,7 +531,7 @@ class CallService {
    * Terminate active telephone call
    */
   async hangupCall(callId: string): Promise<any> {
-    const token = localStorage.getItem('token');
+    const token = getStoredAuthToken();
     const headers: Record<string, string> = { 'Content-Type': 'application/json' };
     if (token) headers['Authorization'] = `Bearer ${token}`;
 
@@ -538,7 +550,7 @@ class CallService {
    * Send follow-up SMS via Twilio
    */
   async sendTwilioSms(callId: string, message: string): Promise<any> {
-    const token = localStorage.getItem('token');
+    const token = getStoredAuthToken();
     const headers: Record<string, string> = { 'Content-Type': 'application/json' };
     if (token) headers['Authorization'] = `Bearer ${token}`;
 
@@ -559,7 +571,7 @@ class CallService {
    * List Calendly booking tracking sessions
    */
   async listCalendlyTrackings(status?: string): Promise<{ items: CalendlyTrackingItem[]; total: number }> {
-    const token = localStorage.getItem('token');
+    const token = getStoredAuthToken();
     const headers: Record<string, string> = { 'Content-Type': 'application/json' };
     if (token) headers['Authorization'] = `Bearer ${token}`;
 
@@ -579,7 +591,7 @@ class CallService {
    * Simulate instant Calendly booking (Zero-cost testing)
    */
   async simulateCalendlyBooking(trackingId: string, eventStartTime?: string, notes?: string): Promise<any> {
-    const token = localStorage.getItem('token');
+    const token = getStoredAuthToken();
     const headers: Record<string, string> = { 'Content-Type': 'application/json' };
     if (token) headers['Authorization'] = `Bearer ${token}`;
 
@@ -600,7 +612,7 @@ class CallService {
    * Immediately trigger follow-up PSTN re-call for unbooked lead
    */
   async triggerCalendlyRecall(trackingId: string): Promise<any> {
-    const token = localStorage.getItem('token');
+    const token = getStoredAuthToken();
     const headers: Record<string, string> = { 'Content-Type': 'application/json' };
     if (token) headers['Authorization'] = `Bearer ${token}`;
 
@@ -620,7 +632,7 @@ class CallService {
    * Manually dispatch Calendly link SMS to a lead
    */
   async dispatchCalendlySms(leadId: string, callId?: string, language: string = 'en'): Promise<any> {
-    const token = localStorage.getItem('token');
+    const token = getStoredAuthToken();
     const headers: Record<string, string> = { 'Content-Type': 'application/json' };
     if (token) headers['Authorization'] = `Bearer ${token}`;
 

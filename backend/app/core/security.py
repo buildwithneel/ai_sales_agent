@@ -90,17 +90,27 @@ def verify_token(token: str, expected_hash: str) -> bool:
     return hmac.compare_digest(computed_hash, expected_hash)
 
 
+def is_dev_mock_user_allowed(cfg=None) -> bool:
+    """
+    Development mock-user fallback is strictly prohibited in production or test
+    environments, and can also be disabled explicitly via DISABLE_DEV_MOCK_USER.
+    """
+    active_settings = cfg or get_settings()
+    env = (active_settings.ENVIRONMENT or "").strip().lower()
+    return env == "development" and not bool(getattr(active_settings, "DISABLE_DEV_MOCK_USER", False))
+
+
 async def get_current_user(
     authorization: Optional[str] = Header(None, description="Bearer <token>")
 ) -> AuthenticatedUser:
     """
     FastAPI security dependency.
-    Extracts and cryptographically validates the Supabase JWT Bearer token,
+    Extracts and cryptographically validates the JWT Bearer token,
     identifying the authenticated user and their UUID.
     """
     if not authorization:
-        settings = get_settings()
-        if settings.ENVIRONMENT == "development" or not settings.SUPABASE_JWT_SECRET:
+        active_settings = get_settings()
+        if is_dev_mock_user_allowed(active_settings):
             return AuthenticatedUser(
                 id=UUID("00000000-0000-0000-0000-000000000001"),
                 email="demo-owner@cloudscale.example.internal",

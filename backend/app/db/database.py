@@ -124,15 +124,29 @@ def init_db():
             except Exception:
                 pass
 
-            # Safe migration for businesses.calendly_url
-            try:
-                if is_sqlite:
-                    conn.execute(text("ALTER TABLE businesses ADD COLUMN calendly_url VARCHAR(500) DEFAULT 'https://calendly.com/vidur-sales/30min';"))
-                else:
-                    conn.execute(text("ALTER TABLE businesses ADD COLUMN IF NOT EXISTS calendly_url VARCHAR(500) DEFAULT 'https://calendly.com/vidur-sales/30min';"))
-                conn.commit()
-            except Exception:
-                pass
+            # Safe migration for businesses.calendly_url and onboarding/AI analysis fields
+            for col_name, col_def_sq, col_def_pg in [
+                ("calendly_url", "VARCHAR(500) DEFAULT 'https://calendly.com/vidur-sales/30min'", "VARCHAR(500) DEFAULT 'https://calendly.com/vidur-sales/30min'"),
+                ("company_size", "VARCHAR(50)", "VARCHAR(50)"),
+                ("operating_regions", "TEXT", "JSONB"),
+                ("products_services", "TEXT", "JSONB"),
+                ("pricing_model", "VARCHAR(100)", "VARCHAR(100)"),
+                ("ideal_customer", "TEXT", "JSONB"),
+                ("sales_preferences", "TEXT", "JSONB"),
+                ("additional_context", "TEXT", "TEXT"),
+                ("analysis_status", "VARCHAR(32) DEFAULT 'pending' NOT NULL", "VARCHAR(32) DEFAULT 'pending' NOT NULL"),
+                ("analysis_result", "TEXT", "JSONB"),
+                ("analysis_error", "TEXT", "TEXT"),
+                ("analyzed_at", "TIMESTAMP", "TIMESTAMPTZ"),
+            ]:
+                try:
+                    if is_sqlite:
+                        conn.execute(text(f"ALTER TABLE businesses ADD COLUMN {col_name} {col_def_sq};"))
+                    else:
+                        conn.execute(text(f"ALTER TABLE businesses ADD COLUMN IF NOT EXISTS {col_name} {col_def_pg};"))
+                    conn.commit()
+                except Exception:
+                    pass
 
             # Safe migration for calendly_trackings.email and email_delivery_id
             try:

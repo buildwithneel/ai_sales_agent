@@ -1,14 +1,29 @@
 import math
 from uuid import UUID
-from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile, status
-from sqlalchemy.orm import Session
+from fastapi import APIRouter, BackgroundTasks, Depends, File, HTTPException, Query, UploadFile, status
+from sqlalchemy.orm import Session, sessionmaker
 from app.core.security import AuthenticatedUser, get_current_user
 from app.db.database import get_db
-from app.schemas.business import BusinessCreate, BusinessResponse, BusinessUpdate
+from app.schemas.business import (
+    BusinessAnalysisStatusResponse,
+    BusinessCreate,
+    BusinessResponse,
+    BusinessUpdate,
+)
 from app.schemas.common import PaginatedResponse
-from app.services.business_service import BusinessService
+from app.services.business_service import BusinessService, DuplicateBusinessNameError
 
 router = APIRouter(prefix="/businesses", tags=["Businesses"])
+
+
+def _schedule_analysis(background_tasks: BackgroundTasks, db: Session, business_id: UUID) -> None:
+    bind = db.get_bind()
+    session_factory = sessionmaker(autocommit=False, autoflush=False, bind=bind)
+    background_tasks.add_task(
+        BusinessService.run_business_analysis,
+        business_id,
+        session_factory=session_factory,
+    )
 
 
 @router.post(
@@ -19,13 +34,23 @@ router = APIRouter(prefix="/businesses", tags=["Businesses"])
 )
 def create_business(
     business_in: BusinessCreate,
+    background_tasks: BackgroundTasks,
     current_user: AuthenticatedUser = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    """Creates a business organization profile owned by the authenticated user."""
-    return BusinessService.create_business(
-        db, business_in, owner_id=current_user.id, owner_email=current_user.email
-    )
+    """Creates a business organization profile owned by the authenticated user and runs AI analysis in the background."""
+    try:
+        business = BusinessService.create_business(
+            db, business_in, owner_id=current_user.id, owner_email=current_user.email
+        )
+    except DuplicateBusinessNameError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=str(exc),
+        )
+
+    _schedule_analysis(background_tasks, db, business.id)
+    return business
 
 
 @router.get(
@@ -73,6 +98,56 @@ def get_business(
     return business
 
 
+@router.get(
+    "/{business_id}/analysis",
+    response_model=BusinessAnalysisStatusResponse,
+    summary="Get AI business analysis status and result",
+)
+def get_business_analysis(
+    business_id: UUID,
+    current_user: AuthenticatedUser = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """Returns the background AI business analysis status ('analyzing', 'ready', 'failed') and stored result."""
+    business = BusinessService.get_business(db, business_id=business_id, owner_id=current_user.id)
+    if not business:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Business with ID '{business_id}' not found.",
+        )
+    return BusinessAnalysisStatusResponse(
+        business_id=business.id,
+        analysis_status=business.analysis_status or "pending",
+        analysis_result=business.analysis_result,
+        analysis_error=business.analysis_error,
+        analyzed_at=business.analyzed_at,
+    )
+
+
+@router.post(
+    "/{business_id}/analyze",
+    response_model=BusinessResponse,
+    summary="Trigger or retry AI business analysis",
+)
+def retry_business_analysis(
+    business_id: UUID,
+    background_tasks: BackgroundTasks,
+    current_user: AuthenticatedUser = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """Marks the business as 'analyzing' and runs AI business analysis in the background."""
+    business = BusinessService.mark_analysis_pending(
+        db, business_id=business_id, owner_id=current_user.id
+    )
+    if not business:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Business with ID '{business_id}' not found.",
+        )
+    _schedule_analysis(background_tasks, db, business.id)
+    return business
+
+
 @router.put(
     "/{business_id}",
     response_model=BusinessResponse,
@@ -85,9 +160,15 @@ def update_business(
     db: Session = Depends(get_db),
 ):
     """Updates a business record owned by the authenticated user."""
-    business = BusinessService.update_business(
-        db, business_id=business_id, business_in=business_in, owner_id=current_user.id
-    )
+    try:
+        business = BusinessService.update_business(
+            db, business_id=business_id, business_in=business_in, owner_id=current_user.id
+        )
+    except DuplicateBusinessNameError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=str(exc),
+        )
     if not business:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,

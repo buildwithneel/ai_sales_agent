@@ -138,7 +138,25 @@ export const RoutePlaceholder: React.FC<RoutePlaceholderProps> = ({
 
       {/* Settings Theme Selection Panel when on Settings route */}
       {location.pathname.startsWith('/settings') && (
-        <SettingsThemePanel />
+        <div className="space-y-4">
+          <SettingsThemePanel />
+          <div className="p-5 bg-surface rounded-xl border border-border-strong flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+            <div className="space-y-1">
+              <div className="flex items-center gap-2">
+                <ShieldCheck className="w-4 h-4 text-primary" />
+                <h3 className="text-h4 font-semibold text-foreground">AI Guardrails → Caller Protection</h3>
+              </div>
+              <p className="text-caption text-foreground-secondary">
+                Configure multilingual caller safety strike policies, AI output guardrails, violation review queue, and workspace blocklists.
+              </p>
+            </div>
+            <Link to="/settings/guardrails/caller-protection">
+              <Button variant="primary" size="md">
+                Open Caller Protection
+              </Button>
+            </Link>
+          </div>
+        </div>
       )}
 
       {/* Structural Capability Cards */}

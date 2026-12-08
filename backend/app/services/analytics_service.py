@@ -126,40 +126,46 @@ class AnalyticsService:
         # 2. Date windows
         start_dt, end_dt, prev_start, prev_end = parse_date_window(date_range, start_date, end_date)
 
-        # 3. Base queries for Leads
-        lead_query = select(Lead)
-        if biz_ids:
-            lead_query = lead_query.where(Lead.business_id.in_(biz_ids))
+        # 3. Base queries for Leads (always scoped strictly to accessible businesses)
+        if not biz_ids:
+            curr_leads = []
+            prev_leads = []
+            all_biz_leads = []
+            all_lead_ids = []
+        else:
+            lead_query = select(Lead).where(Lead.business_id.in_(biz_ids))
 
-        curr_leads = list(
-            db.scalars(
-                lead_query.where(Lead.created_at >= start_dt, Lead.created_at <= end_dt)
-            ).all()
-        )
-        prev_leads = list(
-            db.scalars(
-                lead_query.where(Lead.created_at >= prev_start, Lead.created_at <= prev_end)
-            ).all()
-        )
+            curr_leads = list(
+                db.scalars(
+                    lead_query.where(Lead.created_at >= start_dt, Lead.created_at <= end_dt)
+                ).all()
+            )
+            prev_leads = list(
+                db.scalars(
+                    lead_query.where(Lead.created_at >= prev_start, Lead.created_at <= prev_end)
+                ).all()
+            )
 
-        all_biz_leads = list(db.scalars(lead_query).all())
-        all_lead_ids = [l.id for l in all_biz_leads]
+            all_biz_leads = list(db.scalars(lead_query).all())
+            all_lead_ids = [l.id for l in all_biz_leads]
 
-        # 4. Calls query
-        calls_query = select(Call)
-        if all_lead_ids:
-            calls_query = calls_query.where(Call.lead_id.in_(all_lead_ids))
+        # 4. Calls query (always scoped strictly to this user's leads)
+        if not all_lead_ids:
+            curr_calls = []
+            prev_calls = []
+        else:
+            calls_query = select(Call).where(Call.lead_id.in_(all_lead_ids))
 
-        curr_calls = list(
-            db.scalars(
-                calls_query.where(Call.created_at >= start_dt, Call.created_at <= end_dt)
-            ).all()
-        )
-        prev_calls = list(
-            db.scalars(
-                calls_query.where(Call.created_at >= prev_start, Call.created_at <= prev_end)
-            ).all()
-        )
+            curr_calls = list(
+                db.scalars(
+                    calls_query.where(Call.created_at >= start_dt, Call.created_at <= end_dt)
+                ).all()
+            )
+            prev_calls = list(
+                db.scalars(
+                    calls_query.where(Call.created_at >= prev_start, Call.created_at <= prev_end)
+                ).all()
+            )
 
         # 5. Dynamic Funnel Counts in Current Period
         discovered_count = len(curr_leads)

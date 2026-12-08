@@ -27,6 +27,7 @@ import { ForceChangePasswordModal } from './components/auth/ForceChangePasswordM
 
 import { ThemeProvider, useTheme } from './context/ThemeContext';
 import { AuthProvider, useAuth } from './context/AuthContext';
+import { BusinessProvider } from './context/BusinessContext';
 
 import { LandingPage } from './pages/LandingPage';
 import { AdminDashboard } from './pages/admin/AdminDashboard';
@@ -35,6 +36,7 @@ import { AdminVoiceUsage } from './pages/admin/AdminVoiceUsage';
 import { AdminBilling } from './pages/admin/AdminBilling';
 import { AdminFraud } from './pages/admin/AdminFraud';
 import { AdminAuditLogs } from './pages/admin/AdminAuditLogs';
+import { CallerProtectionSettings } from './pages/CallerProtectionSettings';
 import { ProtectedRoute } from './components/auth/ProtectedRoute';
 
 function AdminRoute({ children }: { children: React.ReactNode }) {
@@ -175,6 +177,8 @@ function AppContent() {
                     <RoutePlaceholder title="Security & SSO Settings" description="SAML SSO integration, 2FA enforcement, and active session audit." badge="Settings" />
                   }
                 />
+                <Route path="/settings/guardrails" element={<CallerProtectionSettings />} />
+                <Route path="/settings/guardrails/caller-protection" element={<CallerProtectionSettings />} />
 
                 {/* Admin Sub-routes */}
                 <Route path="/admin" element={<AdminRoute><AdminDashboard /></AdminRoute>} />
@@ -200,7 +204,9 @@ export function App() {
   return (
     <ThemeProvider>
       <AuthProvider>
-        <AppContent />
+        <BusinessProvider>
+          <AppContent />
+        </BusinessProvider>
       </AuthProvider>
     </ThemeProvider>
   );

@@ -24,6 +24,11 @@ from app.services.call_lifecycle import validate_call_transition
 
 from app.services.twilio_service import TwilioService
 from app.services.telephony_audio import synthesize_speech_to_wav
+from app.services.safety.telephony_hook import (
+    CallerBlockedError,
+    ensure_outbound_allowed,
+    filter_ai_speech_output,
+)
 
 
 # Standardized Multilingual Voicemail Audio Scripts
@@ -150,13 +155,17 @@ class TelephonyService:
                 .where(Lead.id == parsed_lead_uuid, Business.owner_id == owner_id)
             ).first()
             if not lead:
-                lead = db.scalars(select(Lead).where(Lead.id == parsed_lead_uuid)).first()
+                raise ValueError(f"Lead {lead_id} not found or access denied.")
 
-        # If lead was not found by UUID (e.g. frontend sent demo slug "lead-101" or custom phone)
+        # If lead was not passed as UUID (e.g. demo slug "lead-101"), resolve strictly within owner's workspace
         if not lead:
             if to_phone:
                 clean_phone = to_phone.strip()
-                lead = db.scalars(select(Lead).where(Lead.contact_phone == clean_phone)).first()
+                lead = db.scalars(
+                    select(Lead)
+                    .join(Business, Lead.business_id == Business.id)
+                    .where(Lead.contact_phone == clean_phone, Business.owner_id == owner_id)
+                ).first()
 
             if not lead:
                 lead = db.scalars(
@@ -166,12 +175,7 @@ class TelephonyService:
                 ).first()
 
             if not lead:
-                lead = db.scalars(select(Lead)).first()
-
-            if not lead:
                 business = db.scalars(select(Business).where(Business.owner_id == owner_id)).first()
-                if not business:
-                    business = db.scalars(select(Business)).first()
                 if not business:
                     business = Business(
                         id=uuid.uuid4(),
@@ -197,6 +201,16 @@ class TelephonyService:
 
         destination_phone = to_phone or (lead.contact_phone if lead and lead.contact_phone else None) or os.getenv("DEFAULT_DESTINATION_PHONE", "+918320441189")
         caller_id = from_phone or os.getenv("TWILIO_PHONE_NUMBER", "+1-555-0199")
+
+        # Caller Safety Blocklist Check (tenant-scoped, before dialing provider)
+        if lead and lead.business_id and destination_phone:
+            ensure_outbound_allowed(
+                db=db,
+                business_id=lead.business_id,
+                caller_phone=destination_phone,
+                context_label="telephony_dial_outbound",
+                actor_id=owner_id,
+            )
 
         # Pre-generate internal ID to link webhooks
         call_id = uuid.uuid4()
@@ -226,6 +240,18 @@ class TelephonyService:
                 )
             except Exception as e:
                 opening_pitch = f"Hello {lead.contact_name or 'there'}, this is Alex from Vidur AI. Am I speaking with {lead.contact_name or (lead.company_name or 'your team')}?"
+
+        if opening_pitch:
+            guard = filter_ai_speech_output(
+                text=opening_pitch,
+                language=language,
+                db=db,
+                business_id=lead.business_id if lead else None,
+                call_id=call_id,
+                lead_id=lead.id if lead else None,
+                caller_phone=destination_phone,
+            )
+            opening_pitch = guard.output_text
 
         audio_id = None
         try:
@@ -293,6 +319,131 @@ class TelephonyService:
         return call
 
     @staticmethod
+    def dispatch_scheduled_call(
+        db: Session,
+        call_id: UUID,
+        owner_id: UUID,
+        webhook_base_url: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        """
+        Executes an already-scheduled retry/callback Call record.
+        Re-checks the workspace safety blocklist right before dialing the provider so
+        earlier-scheduled calls are skipped without creating a 'failed' call status.
+        """
+        scheduled_call = CallService.get_call(db, call_id, owner_id)
+        if not scheduled_call:
+            raise ValueError(f"Scheduled call {call_id} not found.")
+        if scheduled_call.status != "scheduled":
+            return {
+                "dispatched": False,
+                "skipped": True,
+                "reason": f"Call status is '{scheduled_call.status}', expected 'scheduled'.",
+                "call_id": str(scheduled_call.id),
+            }
+
+        lead = db.scalars(select(Lead).where(Lead.id == scheduled_call.lead_id)).first()
+        destination_phone = (
+            (scheduled_call.metadata_json or {}).get("destination_phone")
+            if isinstance(scheduled_call.metadata_json, dict)
+            else None
+        ) or (lead.contact_phone if lead else None)
+
+        if lead and lead.business_id and destination_phone:
+            try:
+                ensure_outbound_allowed(
+                    db=db,
+                    business_id=lead.business_id,
+                    caller_phone=destination_phone,
+                    context_label="scheduled_call_dispatch",
+                    call_id=scheduled_call.id,
+                    actor_id=owner_id,
+                )
+            except CallerBlockedError as blocked_err:
+                meta = dict(scheduled_call.metadata_json or {})
+                meta["skip_reason"] = str(blocked_err)
+                meta["skipped_at"] = datetime.now(timezone.utc).isoformat()
+                scheduled_call.metadata_json = meta
+                scheduled_call.status = "cancelled"
+                scheduled_call.outcome = "skipped_blocked"
+                db.commit()
+                db.refresh(scheduled_call)
+                return {
+                    "dispatched": False,
+                    "skipped": True,
+                    "blocked": True,
+                    "status": "skipped_blocked",
+                    "reason": str(blocked_err),
+                    "call_id": str(scheduled_call.id),
+                }
+
+        new_call = TelephonyService.dial_outbound(
+            db=db,
+            lead_id=scheduled_call.lead_id,
+            owner_id=owner_id,
+            to_phone=destination_phone,
+            language=scheduled_call.language or "en",
+            carrier=scheduled_call.provider or "twilio",
+            webhook_base_url=webhook_base_url,
+        )
+        meta = dict(scheduled_call.metadata_json or {})
+        meta["dispatched_call_id"] = str(new_call.id)
+        meta["dispatched_at"] = datetime.now(timezone.utc).isoformat()
+        scheduled_call.metadata_json = meta
+        scheduled_call.status = "completed"
+        db.commit()
+        return {
+            "dispatched": True,
+            "skipped": False,
+            "blocked": False,
+            "call_id": str(new_call.id),
+            "scheduled_call_id": str(scheduled_call.id),
+        }
+
+    @staticmethod
+    def redial_call(
+        db: Session,
+        call_id: UUID,
+        owner_id: UUID,
+        webhook_base_url: Optional[str] = None,
+        custom_pitch: Optional[str] = None,
+    ) -> Call:
+        """
+        Redials a previous Call session after re-verifying the workspace safety blocklist.
+        Raises CallerBlockedError before creating any new Call or dialing provider.
+        """
+        prior_call = CallService.get_call(db, call_id, owner_id)
+        if not prior_call:
+            raise ValueError(f"Call {call_id} not found.")
+
+        lead = db.scalars(select(Lead).where(Lead.id == prior_call.lead_id)).first()
+        destination_phone = (
+            (prior_call.metadata_json or {}).get("destination_phone")
+            if isinstance(prior_call.metadata_json, dict)
+            else None
+        ) or (lead.contact_phone if lead else None)
+
+        if lead and lead.business_id and destination_phone:
+            ensure_outbound_allowed(
+                db=db,
+                business_id=lead.business_id,
+                caller_phone=destination_phone,
+                context_label="redial_outbound",
+                call_id=prior_call.id,
+                actor_id=owner_id,
+            )
+
+        return TelephonyService.dial_outbound(
+            db=db,
+            lead_id=prior_call.lead_id,
+            owner_id=owner_id,
+            to_phone=destination_phone,
+            language=prior_call.language or "en",
+            carrier=prior_call.provider or "twilio",
+            webhook_base_url=webhook_base_url,
+            custom_pitch=custom_pitch,
+        )
+
+    @staticmethod
     def hangup_call(
         db: Session,
         call_id: Any,
@@ -307,7 +458,12 @@ class TelephonyService:
             pass
 
         if not call:
-            call = db.scalars(select(Call).where(Call.provider_call_id == str(call_id))).first()
+            call = db.scalars(
+                select(Call)
+                .join(Lead, Call.lead_id == Lead.id)
+                .join(Business, Lead.business_id == Business.id)
+                .where(Call.provider_call_id == str(call_id), Business.owner_id == owner_id)
+            ).first()
 
         if not call:
             raise ValueError(f"Call {call_id} not found.")
@@ -339,7 +495,12 @@ class TelephonyService:
             pass
 
         if not call:
-            call = db.scalars(select(Call).where(Call.provider_call_id == str(call_id))).first()
+            call = db.scalars(
+                select(Call)
+                .join(Lead, Call.lead_id == Lead.id)
+                .join(Business, Lead.business_id == Business.id)
+                .where(Call.provider_call_id == str(call_id), Business.owner_id == owner_id)
+            ).first()
 
         if not call:
             raise ValueError(f"Call {call_id} not found.")
@@ -508,6 +669,34 @@ class TelephonyService:
 
         lead_id = call.lead_id
 
+        # Check caller safety blocklist before scheduling retry
+        retry_lead = db.scalars(select(Lead).where(Lead.id == lead_id)).first()
+        if retry_lead and retry_lead.business_id and retry_lead.contact_phone:
+            try:
+                ensure_outbound_allowed(
+                    db=db,
+                    business_id=retry_lead.business_id,
+                    caller_phone=retry_lead.contact_phone,
+                    context_label="unanswered_retry",
+                    call_id=call.id,
+                    actor_id=owner_id,
+                )
+            except CallerBlockedError as blocked_err:
+                meta = dict(call.metadata_json or {})
+                meta["retry_skipped_reason"] = str(blocked_err)
+                call.metadata_json = meta
+                from sqlalchemy.orm.attributes import flag_modified
+                flag_modified(call, "metadata_json")
+                db.commit()
+                return {
+                    "should_retry": False,
+                    "blocked": True,
+                    "status": "skipped_blocked",
+                    "reason": str(blocked_err),
+                    "lead_id": str(lead_id),
+                    "prospect_reached": False,
+                }
+
         # Check if prospect has already been reached across any calls for this lead
         prospect_reached = db.scalars(
             select(Call)
@@ -588,6 +777,15 @@ class TelephonyService:
         ).first()
         if not lead:
             raise ValueError(f"Lead {lead_id} not found or access denied.")
+
+        if lead.business_id and lead.contact_phone:
+            ensure_outbound_allowed(
+                db=db,
+                business_id=lead.business_id,
+                caller_phone=lead.contact_phone,
+                context_label="schedule_callback",
+                actor_id=owner_id,
+            )
 
         try:
             tz = ZoneInfo(prospect_timezone)

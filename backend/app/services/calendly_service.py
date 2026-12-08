@@ -24,6 +24,7 @@ from app.db.models.call import Call
 from app.db.models.business import Business
 from app.services.twilio_service import TwilioService
 from app.services.telephony_service import TelephonyService
+from app.services.safety.telephony_hook import CallerBlockedError, ensure_outbound_allowed
 from app.core.logging import logger
 
 DEFAULT_CALENDLY_URL = os.getenv("DEFAULT_CALENDLY_URL", "https://calendly.com/meghrana2007/30min")
@@ -329,6 +330,23 @@ class CalendlyService:
         if lead.business_id:
             business = db.scalars(select(Business).where(Business.id == lead.business_id)).first()
 
+        if lead and lead.business_id and phone:
+            try:
+                ensure_outbound_allowed(
+                    db=db,
+                    business_id=lead.business_id,
+                    caller_phone=phone,
+                    context_label="calendly_dispatch_sms",
+                    call_id=call_id if isinstance(call_id, UUID) else None,
+                )
+            except CallerBlockedError as blocked_err:
+                return {
+                    "success": False,
+                    "blocked": True,
+                    "reason": str(blocked_err),
+                    "status": "skipped_blocked",
+                }
+
         tracking_id = uuid.uuid4()
         base_calendly = cls.resolve_base_calendly_url(business)
         target_calendly_url = cls.build_direct_calendly_url(
@@ -577,8 +595,31 @@ class CalendlyService:
         target_phone = tracking.phone_number or (lead.contact_phone if lead else None) or cls._get_default_phone()
 
         business = None
-        if lead.business_id:
+        if lead and lead.business_id:
             business = db.scalars(select(Business).where(Business.id == lead.business_id)).first()
+
+        if owner_id is not None and (not business or business.owner_id != owner_id):
+            raise ValueError(f"Calendly tracking {tracking_id} not found or access denied.")
+
+        if lead and lead.business_id and target_phone:
+            try:
+                ensure_outbound_allowed(
+                    db=db,
+                    business_id=lead.business_id,
+                    caller_phone=target_phone,
+                    context_label="calendly_followup_recall",
+                    call_id=tracking.call_id,
+                )
+            except CallerBlockedError as blocked_err:
+                tracking.status = "skipped_blocked"
+                tracking.notes = f"Skipped follow-up call due to caller safety blocklist: {blocked_err}"
+                db.commit()
+                return {
+                    "should_retry": False,
+                    "blocked": True,
+                    "reason": str(blocked_err),
+                    "status": "skipped_blocked",
+                }
 
         resolved_owner_id = owner_id or (business.owner_id if business else None)
         if not resolved_owner_id:
