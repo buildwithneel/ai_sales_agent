@@ -9,6 +9,7 @@ email-validator>=2.0.0
 
 # Database & Storage (Render PostgreSQL & Local SQLite)
 sqlalchemy>=2.0.0,<2.1.0
+alembic>=1.13.0
 psycopg2-binary>=2.9.9
 
 # Security & Authentication (JWT & Password Hashing)
