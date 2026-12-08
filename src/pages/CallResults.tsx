@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import { useParams, useSearchParams } from 'react-router-dom';
 import { toast } from 'sonner';
+import { useAuth } from '../context/AuthContext';
 import { getCallResultData } from '../data/mockCallResults';
 import { CallResultData } from '../types/callResults';
 import { RecommendationState, FollowUpItem, DismissReason } from '../types/followUp';
@@ -45,6 +46,7 @@ import {
 export const CallResults: React.FC = () => {
   const { callId, id } = useParams<{ callId?: string; id?: string }>();
   const [searchParams, setSearchParams] = useSearchParams();
+  const { token } = useAuth();
 
   const activeCallId = searchParams.get('scenario') || callId || id || 'call-101';
   const [data, setData] = useState<CallResultData>(() => getCallResultData(activeCallId));
@@ -80,7 +82,10 @@ export const CallResults: React.FC = () => {
 
     // Also synchronize live call from backend if activeCallId is 'latest' or starts with 'call-snap'
     if (activeCallId === 'latest' || activeCallId.startsWith('call-snap') || activeCallId.includes('razorpay')) {
-      fetch('http://localhost:8000/api/calls/latest')
+      const apiBase = (import.meta.env.VITE_API_URL as string) || 'http://localhost:8000';
+      fetch(`${apiBase}/api/calls/latest`, {
+        headers: token ? { Authorization: `Bearer ${token}` } : {},
+      })
         .then((res) => (res.ok ? res.json() : null))
         .then((json) => {
           if (json?.call && (json.call.companyName || json.call.transcript?.length)) {
