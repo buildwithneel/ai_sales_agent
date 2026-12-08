@@ -28,7 +28,7 @@ export interface BusinessWorkspaceCardProps {
   onRetryAnalysis: (businessId: string) => Promise<unknown>;
 }
 
-export const BusinessWorkspaceCard: React.FC<BusinessWorkspaceCardProps> = ({
+export const BusinessWorkspaceCard: React.FC<BusinessWorkspaceCardProps> = React.memo(({
   business,
   businesses,
   onSelectBusiness,
@@ -374,4 +374,4 @@ export const BusinessWorkspaceCard: React.FC<BusinessWorkspaceCardProps> = ({
       </div>
     </div>
   );
-};
+});

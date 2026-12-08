@@ -6,6 +6,7 @@ import { useAuth } from '../context/AuthContext';
 import { useI18n } from '../i18n/i18nContext';
 import { LanguageSelector } from '../components/ui/LanguageSelector';
 import { ThemeToggle } from '../components/ui/ThemeToggle';
+import { BrandLogo } from '../components/ui/BrandLogo';
 
 export const Register: React.FC = () => {
   const { t } = useI18n();
@@ -54,10 +55,10 @@ export const Register: React.FC = () => {
     prefersReducedMotion
       ? {}
       : {
-          initial: { opacity: 0, y: 18, filter: 'blur(6px)' },
-          animate: { opacity: 1, y: 0, filter: 'blur(0px)' },
+          initial: { opacity: 0, y: 16 },
+          animate: { opacity: 1, y: 0 },
           transition: {
-            duration: 0.55,
+            duration: 0.48,
             delay,
             ease: [0.16, 1, 0.3, 1] as const,
           },
@@ -84,10 +85,12 @@ export const Register: React.FC = () => {
 
           {/* Brand Mark */}
           <motion.div {...reveal(0.05)} className="flex items-center">
-            <img
-              src="/logo.png"
-              alt="Vidur AI Sales Agent"
-              className="h-11 sm:h-12 w-auto object-contain dark:bg-white/95 dark:px-3 dark:py-1.5 dark:rounded-xl dark:shadow-sm transition-all duration-300"
+            <BrandLogo
+              variant="full"
+              priority
+              sizes="(max-width: 640px) 150px, 180px"
+              pictureClassName="inline-flex items-center shrink-0 dark:bg-white/95 dark:px-3 dark:py-1.5 dark:rounded-xl dark:shadow-sm transition-all duration-300"
+              className="h-11 sm:h-12 w-auto object-contain"
             />
           </motion.div>
 
@@ -298,16 +301,16 @@ export const Register: React.FC = () => {
           initial={
             prefersReducedMotion
               ? false
-              : { opacity: 0, x: -32, filter: 'blur(8px)' }
+              : { opacity: 0, x: -24 }
           }
           animate={
             prefersReducedMotion
               ? undefined
-              : { opacity: 1, x: 0, filter: 'blur(0px)' }
+              : { opacity: 1, x: 0 }
           }
           transition={{
-            duration: 0.75,
-            delay: 0.2,
+            duration: 0.65,
+            delay: 0.16,
             ease: [0.16, 1, 0.3, 1],
           }}
           className="relative w-full h-full rounded-3xl overflow-hidden border border-zinc-200/80 bg-[#EEF2FF] shadow-lg dark:border-white/10 dark:bg-[#141530] dark:shadow-none transition-all duration-300"
@@ -405,9 +408,8 @@ export const Register: React.FC = () => {
                   ? false
                   : {
                       opacity: 0,
-                      y: 28,
+                      y: 24,
                       scale: 0.96,
-                      filter: 'blur(6px)',
                     }
               }
               animate={
@@ -417,12 +419,11 @@ export const Register: React.FC = () => {
                       opacity: 1,
                       y: 0,
                       scale: 1,
-                      filter: 'blur(0px)',
                     }
               }
               transition={{
-                duration: 0.65,
-                delay: 0.55,
+                duration: 0.55,
+                delay: 0.45,
                 ease: [0.16, 1, 0.3, 1],
               }}
               className="flex items-start gap-3.5 rounded-3xl bg-white/75 backdrop-blur-xl border border-white/80 p-5 w-full max-w-xs shadow-xl dark:bg-zinc-900/55 dark:border-white/10 dark:shadow-2xl transition-colors duration-300"

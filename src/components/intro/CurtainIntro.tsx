@@ -1,5 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Sparkles } from 'lucide-react';
+import React, { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react';
 import {
   CurtainEvent,
   CurtainState,
@@ -8,8 +7,58 @@ import {
   transitionCurtainState,
 } from './curtainStateMachine';
 import { IntroVideo } from './IntroVideo';
-import { SilkCurtain } from './SilkCurtain';
-import introVideoSrc from '../../../video/index.mp4';
+import { BrandLogo } from '../ui/BrandLogo';
+
+const SilkCurtain = lazy(() =>
+  import('./SilkCurtain').then((m) => ({ default: m.SilkCurtain }))
+);
+
+function shouldBypassWebGLCurtain(): boolean {
+  if (typeof window === 'undefined' || typeof document === 'undefined') return true;
+  if (window.innerWidth < 768) return true;
+  if (window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches) return true;
+  if (window.matchMedia?.('(hover: none) and (pointer: coarse)')?.matches) return true;
+  return !isWebGLSupported();
+}
+
+function isWebGLSupported(): boolean {
+  if (typeof window === 'undefined' || typeof document === 'undefined') return false;
+  try {
+    const canvas = document.createElement('canvas');
+    const gl =
+      (canvas.getContext('webgl2') as WebGL2RenderingContext | null) ||
+      (canvas.getContext('webgl') as WebGLRenderingContext | null);
+    if (!gl) return false;
+    gl.getExtension('WEBGL_lose_context')?.loseContext();
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+const SilkReadyProbe: React.FC<{ onMount: () => void }> = ({ onMount }) => {
+  useEffect(() => {
+    onMount();
+  }, [onMount]);
+  return null;
+};
+
+class SilkCurtainErrorBoundary extends React.Component<
+  { onError: () => void; children: React.ReactNode },
+  { hasError: boolean }
+> {
+  state = { hasError: false };
+  static getDerivedStateFromError() {
+    return { hasError: true };
+  }
+  componentDidCatch(err: Error) {
+    console.warn('[SilkCurtain] WebGL/Three error, falling back to non-WebGL curtain:', err);
+    this.props.onError();
+  }
+  render() {
+    return this.state.hasError ? null : this.props.children;
+  }
+}
 
 interface CurtainIntroProps {
   onComplete: () => void;
@@ -26,7 +75,9 @@ interface CurtainIntroProps {
 export const CurtainIntro: React.FC<CurtainIntroProps> = ({ onComplete }) => {
   const [state, setState] = useState<CurtainState>('RAISED');
   const [videoReady, setVideoReady] = useState(false);
-  const [webglUnsupported, setWebglUnsupported] = useState(false);
+  const [webglUnsupported, setWebglUnsupported] = useState(() => shouldBypassWebGLCurtain());
+  const [silkChunkReady, setSilkChunkReady] = useState(webglUnsupported);
+  const handleSilkMounted = useCallback(() => setSilkChunkReady(true), []);
   const [reducedMotion, setReducedMotion] = useState(() => {
     if (typeof window === 'undefined' || !window.matchMedia) return false;
     return window.matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -84,8 +135,12 @@ export const CurtainIntro: React.FC<CurtainIntroProps> = ({ onComplete }) => {
 
   const triggerDrop = useCallback(() => {
     if (!canAcceptUserControls(stateRef.current)) return;
+    if (!webglUnsupported && !silkChunkReady) {
+      completedCallbackRef.current();
+      return;
+    }
     dispatch('DROP_CURTAIN');
-  }, [dispatch]);
+  }, [dispatch, webglUnsupported, silkChunkReady]);
 
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
@@ -121,7 +176,7 @@ export const CurtainIntro: React.FC<CurtainIntroProps> = ({ onComplete }) => {
     if (!webglUnsupported) return;
 
     if (state === 'CURTAIN_DROPPING') {
-      const timer = window.setTimeout(() => dispatch('CURTAIN_EXITED_BOTTOM'), reducedMotion ? 220 : 950);
+      const timer = window.setTimeout(() => dispatch('CURTAIN_EXITED_BOTTOM'), reducedMotion ? 220 : 1020);
       return () => window.clearTimeout(timer);
     }
   }, [webglUnsupported, state, reducedMotion, dispatch]);
@@ -147,6 +202,10 @@ export const CurtainIntro: React.FC<CurtainIntroProps> = ({ onComplete }) => {
     }
   };
 
+  const handleTouchCancel = () => {
+    touchStartRef.current = null;
+  };
+
   const handleWebGLUnsupported = useCallback(() => {
     setWebglUnsupported(true);
   }, []);
@@ -163,54 +222,46 @@ export const CurtainIntro: React.FC<CurtainIntroProps> = ({ onComplete }) => {
 
   return (
     <div
-      className="fixed inset-0 z-50 overflow-hidden select-none"
+      className="fixed inset-0 z-50 overflow-hidden select-none touch-none overscroll-y-contain"
       role="region"
       aria-label="Vidur AI Sales OS White Silk Stage Introduction"
       onTouchStart={handleTouchStart}
       onTouchEnd={handleTouchEnd}
+      onTouchCancel={handleTouchCancel}
     >
-      {/* Headless Video Controller supplying unmuted THREE.VideoTexture ("video/index.mp4") */}
+      {/* Single Video Controller supplying VideoTexture (or full-bleed sheet when WebGL is unsupported) */}
       <IntroVideo
         videoRef={videoRef}
         onVideoEnded={triggerDrop}
         onVideoReady={handleVideoReady}
-        paused={false}
+        paused={!webglUnsupported && !silkChunkReady}
         showControls={showInteractiveControls}
+        visualFallback={webglUnsupported}
+        fallbackDropping={state === 'CURTAIN_DROPPING'}
       />
 
       {/* Minimal Floating White-Silk Brand Badge */}
       {showInteractiveControls && (
         <div className="fixed top-4 sm:top-6 left-4 sm:left-8 z-40 flex items-center px-3 py-1.5 rounded-full bg-white/95 border border-slate-200/80 backdrop-blur-md pointer-events-none shadow-lg">
-          <img src="/logo.png" alt="Vidur AI Sales Agent" className="h-7 w-auto object-contain" />
+          <BrandLogo variant="full" priority sizes="112px" className="h-7 w-auto object-contain" />
         </div>
       )}
 
       {/* Full-Viewport Three.js White Silk Fabric with VideoTexture Mapped Directly to Mesh */}
-      {!webglUnsupported ? (
-        <SilkCurtain
-          state={state}
-          videoRef={videoRef}
-          videoReady={videoReady}
-          onDispatch={dispatch}
-          onWebGLUnsupported={handleWebGLUnsupported}
-          reducedMotion={reducedMotion}
-        />
-      ) : (
-        /* Graceful Non-WebGL Fallback: Full-screen white silk sheet that translates downward out bottom */
-        <div
-          className="fixed inset-0 z-20 pointer-events-none transition-transform duration-1000 ease-in overflow-hidden bg-white"
-          style={{
-            transform: state === 'CURTAIN_DROPPING' ? 'translateY(105%)' : 'translateY(0%)',
-          }}
-          aria-hidden="true"
-        >
-          <video
-            src={introVideoSrc}
-            autoPlay
-            playsInline
-            className="w-full h-full object-cover"
-          />
-        </div>
+      {!webglUnsupported && (
+        <SilkCurtainErrorBoundary onError={handleWebGLUnsupported}>
+          <Suspense fallback={<div className="fixed inset-0 z-20 bg-white pointer-events-none" aria-hidden="true" />}>
+            <SilkReadyProbe onMount={handleSilkMounted} />
+            <SilkCurtain
+              state={state}
+              videoRef={videoRef}
+              videoReady={videoReady}
+              onDispatch={dispatch}
+              onWebGLUnsupported={handleWebGLUnsupported}
+              reducedMotion={reducedMotion}
+            />
+          </Suspense>
+        </SilkCurtainErrorBoundary>
       )}
 
       <div className="sr-only" aria-live="polite">

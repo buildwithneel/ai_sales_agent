@@ -12,7 +12,7 @@ export interface ResultsSummaryBarProps {
   className?: string;
 }
 
-export const ResultsSummaryBar: React.FC<ResultsSummaryBarProps> = ({
+export const ResultsSummaryBar: React.FC<ResultsSummaryBarProps> = React.memo(({
   totalCount,
   highIntentCount,
   recent24hCount,
@@ -200,4 +200,4 @@ export const ResultsSummaryBar: React.FC<ResultsSummaryBarProps> = ({
       )}
     </div>
   );
-};
+});

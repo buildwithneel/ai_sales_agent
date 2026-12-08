@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { Sparkles, Info } from 'lucide-react';
 
@@ -31,12 +31,41 @@ export const AnimatedTooltip: React.FC<AnimatedTooltipProps> = ({
   className = '',
 }) => {
   const [isOpen, setIsOpen] = useState(false);
+  const containerRef = useRef<HTMLDivElement>(null);
+  const lastPointerTypeRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    const handleOutside = (event: PointerEvent) => {
+      if (containerRef.current && !containerRef.current.contains(event.target as Node)) {
+        setIsOpen(false);
+      }
+    };
+    document.addEventListener('pointerdown', handleOutside);
+    return () => document.removeEventListener('pointerdown', handleOutside);
+  }, [isOpen]);
 
   return (
     <div
+      ref={containerRef}
       className={`relative inline-block ${className}`}
-      onMouseEnter={() => setIsOpen(true)}
-      onMouseLeave={() => setIsOpen(false)}
+      onPointerDown={(e) => {
+        lastPointerTypeRef.current = e.pointerType;
+      }}
+      onPointerEnter={(e) => {
+        if (e.pointerType === 'mouse') setIsOpen(true);
+      }}
+      onPointerLeave={(e) => {
+        if (e.pointerType === 'mouse') setIsOpen(false);
+      }}
+      onFocus={() => {
+        if (lastPointerTypeRef.current !== 'touch') {
+          setIsOpen(true);
+        }
+        lastPointerTypeRef.current = null;
+      }}
+      onBlur={() => setIsOpen(false)}
+      onClick={() => setIsOpen((prev) => !prev)}
     >
       {children || (
         <button

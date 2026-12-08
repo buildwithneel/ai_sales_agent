@@ -110,6 +110,12 @@ export const BusinessProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const autoProvisionAttemptedRef = useRef<Set<string>>(new Set());
+  const refreshInFlightRef = useRef<{
+    key: string;
+    controller: AbortController;
+    promise: Promise<BackendBusiness[]>;
+  } | null>(null);
+  const listAbortRef = useRef<AbortController | null>(null);
 
   const storageKey = user?.user_id ? `${ACTIVE_BUSINESS_KEY_PREFIX}${user.user_id}` : null;
 
@@ -129,77 +135,117 @@ export const BusinessProvider: React.FC<{ children: React.ReactNode }> = ({ chil
 
   const refreshBusinesses = useCallback(async (): Promise<BackendBusiness[]> => {
     if (!isAuthenticated || !token) {
+      listAbortRef.current?.abort();
+      listAbortRef.current = null;
+      refreshInFlightRef.current = null;
       setBusinesses([]);
       setActiveBusinessIdState(null);
-      return [];
-    }
-
-    setLoading(true);
-    setError(null);
-    try {
-      let items = await businessService.listBusinesses(token);
-      // Automatically provision Samyak Software as the default business if the user
-      // enters their workspace without having registered a business yet.
-      if (
-        items.length === 0 &&
-        user?.user_id &&
-        !autoProvisionAttemptedRef.current.has(user.user_id)
-      ) {
-        autoProvisionAttemptedRef.current.add(user.user_id);
-        try {
-          const defaultBiz = await businessService.createBusiness(
-            token,
-            DEFAULT_WORKSPACE_BUSINESS_PAYLOAD
-          );
-          items = [defaultBiz];
-        } catch (provErr: unknown) {
-          if (provErr instanceof ApiRequestError && provErr.status === 409) {
-            items = await businessService.listBusinesses(token);
-          }
-        }
-      }
-
-      setBusinesses(items);
-      if (items.length > 0) {
-        let preferredId: string | null = null;
-        if (storageKey) {
-          try {
-            preferredId = sessionStorage.getItem(storageKey);
-          } catch {
-            preferredId = null;
-          }
-        }
-        const stillExists = preferredId && items.some((b) => b.id === preferredId);
-        const chosenId = stillExists ? preferredId! : items[0].id;
-        setActiveBusinessIdState(chosenId);
-        if (storageKey) {
-          try {
-            sessionStorage.setItem(storageKey, chosenId);
-          } catch {
-            // ignore
-          }
-        }
-      } else {
-        setActiveBusinessIdState(null);
-      }
-      return items;
-    } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : 'Failed to load businesses.';
-      setError(msg);
-      return [];
-    } finally {
       setLoading(false);
+      return [];
     }
+
+    const requestKey = `${user?.user_id || ''}:${token}`;
+    if (refreshInFlightRef.current?.key === requestKey) {
+      return refreshInFlightRef.current.promise;
+    }
+
+    listAbortRef.current?.abort();
+    const controller = new AbortController();
+    listAbortRef.current = controller;
+
+    const run = (async (): Promise<BackendBusiness[]> => {
+      setLoading(true);
+      setError(null);
+      try {
+        let items = await businessService.listBusinesses(token, { signal: controller.signal });
+        if (controller.signal.aborted) return [];
+        // Automatically provision Samyak Software as the default business if the user
+        // enters their workspace without having registered a business yet.
+        if (
+          items.length === 0 &&
+          user?.user_id &&
+          !autoProvisionAttemptedRef.current.has(user.user_id)
+        ) {
+          autoProvisionAttemptedRef.current.add(user.user_id);
+          try {
+            const defaultBiz = await businessService.createBusiness(
+              token,
+              DEFAULT_WORKSPACE_BUSINESS_PAYLOAD
+            );
+            if (controller.signal.aborted) return [];
+            items = [defaultBiz];
+          } catch (provErr: unknown) {
+            if (provErr instanceof ApiRequestError && provErr.status === 409) {
+              items = await businessService.listBusinesses(token, { signal: controller.signal });
+            }
+          }
+        }
+        if (controller.signal.aborted) return [];
+
+        setBusinesses(items);
+        if (items.length > 0) {
+          let preferredId: string | null = null;
+          if (storageKey) {
+            try {
+              preferredId = sessionStorage.getItem(storageKey);
+            } catch {
+              preferredId = null;
+            }
+          }
+          const stillExists = preferredId && items.some((b) => b.id === preferredId);
+          const chosenId = stillExists ? preferredId! : items[0].id;
+          setActiveBusinessIdState(chosenId);
+          if (storageKey) {
+            try {
+              sessionStorage.setItem(storageKey, chosenId);
+            } catch {
+              // ignore
+            }
+          }
+        } else {
+          setActiveBusinessIdState(null);
+        }
+        return items;
+      } catch (err: unknown) {
+        if (controller.signal.aborted || (err instanceof DOMException && err.name === 'AbortError')) {
+          return [];
+        }
+        const msg = err instanceof Error ? err.message : 'Failed to load businesses.';
+        setError(msg);
+        return [];
+      } finally {
+        if (refreshInFlightRef.current?.controller === controller) {
+          refreshInFlightRef.current = null;
+        }
+        if (listAbortRef.current === controller) {
+          listAbortRef.current = null;
+          setLoading(false);
+        }
+      }
+    })();
+
+    refreshInFlightRef.current = { key: requestKey, controller, promise: run };
+    return run;
   }, [isAuthenticated, token, storageKey, user?.user_id]);
 
   useEffect(() => {
     if (isAuthenticated && token) {
       refreshBusinesses();
     } else {
+      listAbortRef.current?.abort();
+      listAbortRef.current = null;
+      refreshInFlightRef.current = null;
       setBusinesses([]);
       setActiveBusinessIdState(null);
       setError(null);
+      setLoading(false);
     }
+    return () => {
+      listAbortRef.current?.abort();
+      listAbortRef.current = null;
+      refreshInFlightRef.current = null;
+      setLoading(false);
+    };
   }, [isAuthenticated, token, refreshBusinesses]);
 
   const activeBusiness = useMemo(() => {
@@ -212,39 +258,88 @@ export const BusinessProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   }, [businesses, activeBusinessId]);
 
   // Poll analysis status while the active business is analyzing
+  const activeBusinessIdForPoll = activeBusiness?.id;
+  const activeBusinessStatusForPoll = activeBusiness?.analysis_status;
+
   useEffect(() => {
-    if (!isAuthenticated || !token || !activeBusiness) return;
-    if (activeBusiness.analysis_status !== 'analyzing') return;
+    if (!isAuthenticated || !token || !activeBusinessIdForPoll) return;
+    if (activeBusinessStatusForPoll !== 'analyzing') return;
 
     let cancelled = false;
+    let pollInFlight = false;
+    let lastPollAt = 0;
+    let activePollController: AbortController | null = null;
+
     const poll = async () => {
+      if (cancelled || pollInFlight || (typeof document !== 'undefined' && document.hidden)) return;
+      lastPollAt = Date.now();
+      pollInFlight = true;
+      const pollController = new AbortController();
+      activePollController = pollController;
       try {
-        const statusData = await businessService.getAnalysisStatus(token, activeBusiness.id);
-        if (cancelled) return;
-        setBusinesses((prev) =>
-          prev.map((b) =>
-            b.id === activeBusiness.id
+        const statusData = await businessService.getAnalysisStatus(
+          token,
+          activeBusinessIdForPoll,
+          { signal: pollController.signal }
+        );
+        if (cancelled || pollController.signal.aborted) return;
+        setBusinesses((prev) => {
+          const target = prev.find((b) => b.id === activeBusinessIdForPoll);
+          if (!target) return prev;
+          const nextStatus = statusData.analysis_status;
+          const nextError = statusData.analysis_error ?? null;
+          const nextAnalyzedAt = statusData.analyzed_at ?? target.analyzed_at;
+          const resultUnchanged =
+            statusData.analysis_result == null ||
+            statusData.analysis_result === target.analysis_result ||
+            JSON.stringify(statusData.analysis_result) === JSON.stringify(target.analysis_result);
+
+          if (
+            target.analysis_status === nextStatus &&
+            (target.analysis_error ?? null) === nextError &&
+            target.analyzed_at === nextAnalyzedAt &&
+            resultUnchanged
+          ) {
+            return prev;
+          }
+
+          return prev.map((b) =>
+            b.id === activeBusinessIdForPoll
               ? {
                   ...b,
-                  analysis_status: statusData.analysis_status,
+                  analysis_status: nextStatus,
                   analysis_result: statusData.analysis_result ?? b.analysis_result,
-                  analysis_error: statusData.analysis_error ?? null,
-                  analyzed_at: statusData.analyzed_at ?? b.analyzed_at,
+                  analysis_error: nextError,
+                  analyzed_at: nextAnalyzedAt,
                 }
               : b
-          )
-        );
+          );
+        });
       } catch {
-        // Ignore transient polling failures
+        // Ignore transient or aborted polling failures
+      } finally {
+        pollInFlight = false;
+        if (activePollController === pollController) {
+          activePollController = null;
+        }
       }
     };
 
+    const handleVisibilityChange = () => {
+      if (typeof document !== 'undefined' && !document.hidden && Date.now() - lastPollAt >= 2000) {
+        poll();
+      }
+    };
+
+    document.addEventListener('visibilitychange', handleVisibilityChange);
     const intervalId = window.setInterval(poll, 2500);
     return () => {
       cancelled = true;
+      activePollController?.abort();
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
       window.clearInterval(intervalId);
     };
-  }, [isAuthenticated, token, activeBusiness]);
+  }, [isAuthenticated, token, activeBusinessIdForPoll, activeBusinessStatusForPoll]);
 
   const registerBusiness = useCallback(
     async (payload: BusinessCreatePayload): Promise<BackendBusiness> => {
@@ -284,20 +379,33 @@ export const BusinessProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     [token]
   );
 
+  const contextValue = useMemo<BusinessContextValue>(
+    () => ({
+      businesses,
+      activeBusiness,
+      loading,
+      error,
+      setActiveBusinessId,
+      refreshBusinesses,
+      registerBusiness,
+      updateBusiness,
+      retryAnalysis,
+    }),
+    [
+      businesses,
+      activeBusiness,
+      loading,
+      error,
+      setActiveBusinessId,
+      refreshBusinesses,
+      registerBusiness,
+      updateBusiness,
+      retryAnalysis,
+    ]
+  );
+
   return (
-    <BusinessContext.Provider
-      value={{
-        businesses,
-        activeBusiness,
-        loading,
-        error,
-        setActiveBusinessId,
-        refreshBusinesses,
-        registerBusiness,
-        updateBusiness,
-        retryAnalysis,
-      }}
-    >
+    <BusinessContext.Provider value={contextValue}>
       {children}
     </BusinessContext.Provider>
   );

@@ -1,6 +1,7 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { Search, Building2, Bot, PhoneCall, CheckSquare, Zap, ChevronRight } from 'lucide-react';
+import { useViewportAnimationState } from '../../../hooks/useViewportAnimationState';
 
 export interface FeatureItem {
   id: string;
@@ -87,24 +88,28 @@ export const AnimatedFeatureCarousel: React.FC<AnimatedFeatureCarouselProps> = (
   className = '',
   autoPlay = true,
 }) => {
-  const [activeId, setActiveId] = useState<string>(features[0].id);
+  const containerRef = useRef<HTMLDivElement>(null);
+  const { shouldAnimate, prefersReducedMotion } = useViewportAnimationState(containerRef, 0.08);
+  const [activeId, setActiveId] = useState<string>(features[0]?.id ?? '');
   const activeFeature = features.find((f) => f.id === activeId) || features[0];
 
   useEffect(() => {
-    if (!autoPlay) return;
+    if (!autoPlay || !shouldAnimate || features.length <= 1) return;
 
     const interval = setInterval(() => {
       setActiveId((currentId) => {
         const idx = features.findIndex((f) => f.id === currentId);
-        return features[(idx + 1) % features.length].id;
+        return features[(idx + 1) % features.length]?.id ?? '';
       });
     }, 5000);
 
     return () => clearInterval(interval);
-  }, [features, autoPlay]);
+  }, [features, autoPlay, shouldAnimate]);
+
+  if (!activeFeature) return null;
 
   return (
-    <div className={`space-y-6 ${className}`}>
+    <div ref={containerRef} className={`space-y-6 ${className}`}>
       {/* Navigation Pills */}
       <div className="flex items-center gap-2 overflow-x-auto pb-2 scrollbar-none">
         {features.map((feat) => {
@@ -133,10 +138,10 @@ export const AnimatedFeatureCarousel: React.FC<AnimatedFeatureCarouselProps> = (
         <AnimatePresence mode="wait">
           <motion.div
             key={activeFeature.id}
-            initial={{ opacity: 0, x: 20 }}
-            animate={{ opacity: 1, x: 0 }}
-            exit={{ opacity: 0, x: -20 }}
-            transition={{ duration: 0.35, ease: 'easeInOut' }}
+            initial={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, x: 20 }}
+            animate={prefersReducedMotion ? { opacity: 1 } : { opacity: 1, x: 0 }}
+            exit={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, x: -20 }}
+            transition={{ duration: prefersReducedMotion ? 0.05 : 0.35, ease: 'easeInOut' }}
             className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-center"
           >
             {/* Left Content */}
@@ -176,10 +181,11 @@ export const AnimatedFeatureCarousel: React.FC<AnimatedFeatureCarouselProps> = (
               <div className="pt-3 w-full">
                 <div className="w-full h-1 bg-surface-2 rounded-full overflow-hidden">
                   <motion.div
-                    className="h-full bg-amber-400"
-                    initial={{ width: '0%' }}
-                    animate={{ width: '100%' }}
-                    transition={{ duration: 5, ease: 'linear' }}
+                    key={autoPlay && shouldAnimate ? activeFeature.id : `${activeFeature.id}-paused`}
+                    className="h-full w-full bg-amber-400 origin-left"
+                    initial={prefersReducedMotion || !autoPlay ? { scaleX: 1 } : { scaleX: 0 }}
+                    animate={autoPlay && shouldAnimate ? { scaleX: 1 } : { scaleX: prefersReducedMotion || !autoPlay ? 1 : 0 }}
+                    transition={autoPlay && shouldAnimate ? { duration: 5, ease: 'linear' } : { duration: 0.2 }}
                   />
                 </div>
               </div>

@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { 
   ArrowLeft, 
@@ -33,6 +33,7 @@ export const CallResultHeader: React.FC<CallResultHeaderProps> = ({
   onOpenFollowUp,
 }) => {
   const navigate = useNavigate();
+  const [isExporting, setIsExporting] = useState(false);
 
   const getOutcomeBadge = (outcome: CallOutcomeType) => {
     switch (outcome) {
@@ -123,9 +124,13 @@ export const CallResultHeader: React.FC<CallResultHeaderProps> = ({
           </button>
 
           <button
-            onClick={() => {
+            type="button"
+            disabled={isExporting}
+            onClick={async () => {
+              if (isExporting) return;
+              setIsExporting(true);
               try {
-                PDFReportService.generateCallReport({
+                await PDFReportService.generateCallReport({
                   companyName: data.companyName,
                   callId: data.callId,
                   leadId: data.leadId,
@@ -144,13 +149,15 @@ export const CallResultHeader: React.FC<CallResultHeaderProps> = ({
                 toast.success('Executive Call Report PDF downloaded successfully');
               } catch (err) {
                 toast.error('Failed to export PDF report');
+              } finally {
+                setIsExporting(false);
               }
             }}
-            className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold text-white bg-emerald-600 hover:bg-emerald-700 active:bg-emerald-800 border border-emerald-500 rounded-lg transition-colors shadow-sm"
+            className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold text-white bg-emerald-600 hover:bg-emerald-700 active:bg-emerald-800 disabled:opacity-60 border border-emerald-500 rounded-lg transition-colors shadow-sm"
             title="Download executive debrief PDF"
           >
             <FileDown className="w-3.5 h-3.5 text-white" />
-            <span>Export PDF</span>
+            <span>{isExporting ? 'Exporting...' : 'Export PDF'}</span>
           </button>
 
           <button

@@ -1,11 +1,19 @@
-import { jsPDF } from 'jspdf';
-
+async function loadJsPDF() {
+  try {
+    const mod = await import('jspdf');
+    return mod.jsPDF;
+  } catch (err) {
+    throw new Error(
+      `Failed to load PDF report generator: ${err instanceof Error ? err.message : 'Unknown error'}`
+    );
+  }
+}
 
 export class PDFReportService {
   /**
    * Generates and downloads an Executive Call Intelligence Dossier PDF
    */
-  public static generateCallReport(
+  public static async generateCallReport(
     callData: {
       companyName: string;
       leadId?: string;
@@ -25,7 +33,8 @@ export class PDFReportService {
       nextSteps?: string[];
       transcript?: { speaker: string; text: string; time?: string }[];
     }
-  ) {
+  ): Promise<string> {
+    const jsPDF = await loadJsPDF();
     const doc = new jsPDF({
       orientation: 'portrait',
       unit: 'mm',

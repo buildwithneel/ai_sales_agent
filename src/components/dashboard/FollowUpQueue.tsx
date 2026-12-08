@@ -11,7 +11,7 @@ export interface FollowUpQueueProps {
   isHighlighted?: boolean;
 }
 
-export const FollowUpQueue: React.FC<FollowUpQueueProps> = ({
+export const FollowUpQueue: React.FC<FollowUpQueueProps> = React.memo(({
   items,
   onComplete,
   className = '',
@@ -139,4 +139,4 @@ export const FollowUpQueue: React.FC<FollowUpQueueProps> = ({
       </div>
     </div>
   );
-};
+});

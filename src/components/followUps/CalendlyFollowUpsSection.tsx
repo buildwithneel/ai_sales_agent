@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { 
   CalendarCheck, 
   Clock, 
@@ -23,23 +23,70 @@ export const CalendlyFollowUpsSection: React.FC = () => {
   const [actingId, setActingId] = useState<string | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
 
-  const fetchTrackings = async () => {
-    setLoading(true);
+  const fetchAbortRef = useRef<AbortController | null>(null);
+  const inFlightRef = useRef(false);
+  const isMountedRef = useRef(true);
+  const lastFetchedAtRef = useRef(0);
+
+  const fetchTrackings = useCallback(async (force = false, silent = false) => {
+    if (inFlightRef.current && !force) return;
+    if (force) {
+      fetchAbortRef.current?.abort();
+    }
+    const controller = new AbortController();
+    fetchAbortRef.current = controller;
+    inFlightRef.current = true;
+    if (!silent) {
+      setLoading(true);
+    }
     try {
-      const data = await callService.listCalendlyTrackings();
+      const data = await callService.listCalendlyTrackings(undefined, { signal: controller.signal });
+      if (!isMountedRef.current || controller.signal.aborted) return;
+      lastFetchedAtRef.current = Date.now();
       setTrackings(data.items || []);
     } catch (err: any) {
+      if (controller.signal.aborted || (err instanceof DOMException && err.name === 'AbortError')) {
+        return;
+      }
       console.error('Failed to fetch Calendly trackings:', err);
     } finally {
-      setLoading(false);
+      if (fetchAbortRef.current === controller) {
+        inFlightRef.current = false;
+        fetchAbortRef.current = null;
+      }
+      if (isMountedRef.current && !silent) {
+        setLoading(false);
+      }
     }
-  };
+  }, []);
 
   useEffect(() => {
-    fetchTrackings();
-    const interval = setInterval(fetchTrackings, 15000); // Polling every 15s
-    return () => clearInterval(interval);
-  }, []);
+    isMountedRef.current = true;
+    fetchTrackings(false, false);
+
+    const handleVisibilityChange = () => {
+      if (typeof document !== 'undefined' && !document.hidden) {
+        if (Date.now() - lastFetchedAtRef.current >= 5000) {
+          fetchTrackings(false, true);
+        }
+      }
+    };
+
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+    const interval = setInterval(() => {
+      if (typeof document !== 'undefined' && document.hidden) return;
+      fetchTrackings(false, true);
+    }, 15000); // Polling every 15s while visible
+
+    return () => {
+      isMountedRef.current = false;
+      inFlightRef.current = false;
+      fetchAbortRef.current?.abort();
+      fetchAbortRef.current = null;
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+      clearInterval(interval);
+    };
+  }, [fetchTrackings]);
 
   const handleSimulateBooking = async (id: string, name: string) => {
     setActingId(id);
@@ -122,7 +169,7 @@ export const CalendlyFollowUpsSection: React.FC = () => {
           </div>
 
           <button
-            onClick={fetchTrackings}
+            onClick={() => fetchTrackings(true)}
             disabled={loading}
             className="p-2 rounded-lg bg-surface-0 hover:bg-surface-2 border border-border-default text-foreground-secondary hover:text-foreground transition-colors disabled:opacity-50"
             title="Refresh trackings"

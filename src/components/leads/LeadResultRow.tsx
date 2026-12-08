@@ -28,7 +28,7 @@ interface LeadResultRowProps {
   onAddToPipeline?: (lead: DiscoveredLead) => void;
 }
 
-export const LeadResultRow: React.FC<LeadResultRowProps> = ({
+export const LeadResultRow: React.FC<LeadResultRowProps> = React.memo(({
   lead,
   onInitiateCall,
   onAddToPipeline
@@ -53,6 +53,7 @@ export const LeadResultRow: React.FC<LeadResultRowProps> = ({
         aria-expanded={expanded}
         aria-controls={`lead-details-${lead.id}`}
         onKeyDown={(e) => {
+          if (e.target !== e.currentTarget) return;
           if (e.key === 'Enter' || e.key === ' ') {
             e.preventDefault();
             setExpanded(!expanded);
@@ -281,4 +282,4 @@ export const LeadResultRow: React.FC<LeadResultRowProps> = ({
       )}
     </div>
   );
-};
+});

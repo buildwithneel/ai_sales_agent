@@ -322,15 +322,29 @@ export const AICalling: React.FC = () => {
   const activeTimeoutsRef = useRef<NodeJS.Timeout[]>([]);
   const stepIndexRef = useRef<number>(0);
   const statusPollingRef = useRef<NodeJS.Timeout | null>(null);
+  const statusAbortRef = useRef<AbortController | null>(null);
+  const pollInFlightRef = useRef<boolean>(false);
   const wsRef = useRef<WebSocket | null>(null);
   const lastAnalyzedCountRef = useRef<number>(0);
   const handleEndCallRef = useRef<(() => void) | null>(null);
+  const callAttemptIdRef = useRef<number>(0);
+  const leadRef = useRef(lead);
+  const resolvedLeadIdRef = useRef(resolvedLeadId);
+
+  useEffect(() => {
+    leadRef.current = lead;
+    resolvedLeadIdRef.current = resolvedLeadId;
+  }, [lead, resolvedLeadId]);
 
   const pollCallStatus = useCallback(async (sessionId: string) => {
-    // Stop any existing polling and socket
+    // Stop any existing polling, in-flight request, and socket
     if (statusPollingRef.current) {
       clearInterval(statusPollingRef.current);
+      statusPollingRef.current = null;
     }
+    statusAbortRef.current?.abort();
+    statusAbortRef.current = null;
+    pollInFlightRef.current = false;
     if (wsRef.current) {
       wsRef.current.close();
       wsRef.current = null;
@@ -426,7 +440,7 @@ export const AICalling: React.FC = () => {
 
             if (isAgentFarewell || (speakerRole === 'prospect' && isCutCallPrompt)) {
               console.log('[AICalling] Farewell / cut-call detected in live transcript. Auto-cutting call...');
-              setTimeout(() => {
+              safeTimeout(() => {
                 if (handleEndCallRef.current) {
                   handleEndCallRef.current();
                 }
@@ -445,14 +459,28 @@ export const AICalling: React.FC = () => {
       console.log('[WebSocket] Init failed, relying on poller:', e);
     }
 
-    // Fast polling fallback (every 700ms) for real-time STT & LLM sync
+    // Fast polling fallback (700ms when WS is disconnected; 2100ms backup cadence while WS is open)
+    let pollTickCount = 0;
     statusPollingRef.current = setInterval(async () => {
+      pollTickCount += 1;
+      if (pollInFlightRef.current) return;
+      if (wsRef.current?.readyState === WebSocket.OPEN && pollTickCount % 3 !== 0) {
+        return;
+      }
+
+      pollInFlightRef.current = true;
+      const controller = new AbortController();
+      statusAbortRef.current = controller;
       try {
-        const status = await callService.getCallStatus(sessionId);
+        const status = await callService.getCallStatus(sessionId, { signal: controller.signal });
+        if (controller.signal.aborted) return;
 
         // Handle backend-reported failures
         if (status.status === 'failed') {
-          if (statusPollingRef.current) clearInterval(statusPollingRef.current);
+          if (statusPollingRef.current) {
+            clearInterval(statusPollingRef.current);
+            statusPollingRef.current = null;
+          }
           if (wsRef.current) wsRef.current.close();
           setSession((prev) => ({
             ...prev,
@@ -464,27 +492,29 @@ export const AICalling: React.FC = () => {
           return;
         }
 
-        // Update transcript — guard against malformed items
+        // Update transcript only if polling returned at least as many turns as already streamed via WebSocket
         if (Array.isArray(status.transcript) && status.transcript.length > 0) {
-          setSession((prev) => ({
-            ...prev,
-            transcript: status.transcript
-              .filter(t => t && t.speaker && t.text)
-              .map(t => {
-                const totalSecs = Math.floor((t.timestamp ?? 0));
-                const mins = Math.floor(totalSecs / 60).toString().padStart(2, '0');
-                const secs = (totalSecs % 60).toString().padStart(2, '0');
-                const speakerRole: 'ai_agent' | 'prospect' = t.speaker === 'agent' ? 'ai_agent' : 'prospect';
-                return {
-                  id: `${t.speaker}-${t.timestamp ?? Date.now()}`,
-                  speaker: speakerRole,
-                  speakerName: speakerRole === 'ai_agent' ? 'Vidur AI Agent' : 'You (Customer) · Live Mic',
-                  text: t.text,
-                  timestamp: `${mins}:${secs}`,
-                  isFinal: true,
-                };
-              })
-          }));
+          const mappedTurns: TranscriptItem[] = status.transcript
+            .filter(t => t && t.speaker && t.text)
+            .map(t => {
+              const totalSecs = Math.floor((t.timestamp ?? 0));
+              const mins = Math.floor(totalSecs / 60).toString().padStart(2, '0');
+              const secs = (totalSecs % 60).toString().padStart(2, '0');
+              const speakerRole: 'ai_agent' | 'prospect' = t.speaker === 'agent' ? 'ai_agent' : 'prospect';
+              return {
+                id: `${t.speaker}-${t.timestamp ?? Date.now()}`,
+                speaker: speakerRole,
+                speakerName: speakerRole === 'ai_agent' ? 'Vidur AI Agent' : 'You (Customer) · Live Mic',
+                text: t.text,
+                timestamp: `${mins}:${secs}`,
+                isFinal: true,
+              };
+            });
+          setSession((prev) =>
+            mappedTurns.length >= prev.transcript.length
+              ? { ...prev, transcript: mappedTurns }
+              : prev
+          );
         }
 
         // Update duration
@@ -494,7 +524,10 @@ export const AICalling: React.FC = () => {
 
         // Check if call ended cleanly
         if (status.status === 'completed') {
-          if (statusPollingRef.current) clearInterval(statusPollingRef.current);
+          if (statusPollingRef.current) {
+            clearInterval(statusPollingRef.current);
+            statusPollingRef.current = null;
+          }
           if (wsRef.current) wsRef.current.close();
           if (status.outcome === 'human_transfer_requested') {
             toast.info('Calendly Link Dispatched via SMS', {
@@ -504,7 +537,7 @@ export const AICalling: React.FC = () => {
           setSession((prev) => {
             const finalDuration = status.duration || prev.duration || 60;
             const summaryStr = status.outcome === 'human_transfer_requested' ? 'Human Transfer Requested (Calendly Sent)' : undefined;
-            persistCompletedCallSnapshot(prev, lead, resolvedLeadId, finalDuration, summaryStr);
+            persistCompletedCallSnapshot(prev, leadRef.current, resolvedLeadIdRef.current, finalDuration, summaryStr);
 
             return {
               ...prev,
@@ -517,7 +550,15 @@ export const AICalling: React.FC = () => {
         }
 
       } catch (error) {
+        if (controller.signal.aborted || (error instanceof DOMException && error.name === 'AbortError')) {
+          return;
+        }
         console.error('Failed to poll status:', error);
+      } finally {
+        if (statusAbortRef.current === controller) {
+          pollInFlightRef.current = false;
+          statusAbortRef.current = null;
+        }
       }
     }, 700);
   }, []);
@@ -544,8 +585,10 @@ export const AICalling: React.FC = () => {
 
   useEffect(() => {
     return () => {
+      callAttemptIdRef.current += 1;
       if (timerRef.current) clearInterval(timerRef.current);
       if (statusPollingRef.current) clearInterval(statusPollingRef.current);
+      statusAbortRef.current?.abort();
       if (wsRef.current) {
         wsRef.current.close();
         wsRef.current = null;
@@ -657,6 +700,7 @@ export const AICalling: React.FC = () => {
   ) => {
     setIsConfirmationOpen(false);
     clearAllTimeouts();
+    const attemptId = ++callAttemptIdRef.current;
     stepIndexRef.current = 0;
     lastAnalyzedCountRef.current = 0;
 
@@ -704,7 +748,7 @@ export const AICalling: React.FC = () => {
           description: 'PSTN trunk active. Audio powered by Groq AI + Sarvam Bulbul TTS.',
         });
 
-        setTimeout(() => {
+        safeTimeout(() => {
           setSession((prev) => ({
             ...prev,
             status: 'LIVE',
@@ -752,6 +796,11 @@ export const AICalling: React.FC = () => {
         bypassTimezoneCheck: true,
       });
 
+      if (callAttemptIdRef.current !== attemptId) {
+        callService.deleteSession(startResponse.sessionId).catch(() => {});
+        return;
+      }
+
       setBackendSessionId(startResponse.sessionId);
       setIsRealVoiceCall(true);
       
@@ -760,11 +809,18 @@ export const AICalling: React.FC = () => {
 
       // Wait a moment, then launch the actual voice interaction
       await new Promise(resolve => setTimeout(resolve, 1500));
+      if (callAttemptIdRef.current !== attemptId) {
+        callService.deleteSession(startResponse.sessionId).catch(() => {});
+        return;
+      }
       
       setConnectingStageText('Launching live voice interaction...');
       
       // Launch the REAL voice call (this starts the mic/speaker interaction)
       const launchResponse = await callService.launchVoiceCall(startResponse.sessionId);
+      if (callAttemptIdRef.current !== attemptId) {
+        return;
+      }
       
       setSession((prev) => ({
         ...prev,
@@ -835,7 +891,17 @@ export const AICalling: React.FC = () => {
 
   const handleEndCall = useCallback(async () => {
     if (timerRef.current) clearInterval(timerRef.current);
-    if (statusPollingRef.current) clearInterval(statusPollingRef.current);
+    if (statusPollingRef.current) {
+      clearInterval(statusPollingRef.current);
+      statusPollingRef.current = null;
+    }
+    statusAbortRef.current?.abort();
+    statusAbortRef.current = null;
+    pollInFlightRef.current = false;
+    if (wsRef.current) {
+      wsRef.current.close();
+      wsRef.current = null;
+    }
     clearAllTimeouts();
 
     setSession((prev) => ({
@@ -853,8 +919,9 @@ export const AICalling: React.FC = () => {
         } else {
           result = await callService.endCall(backendSessionId).catch(() => ({ duration: session.duration }));
         }
-          setSession((prev) => {
-          const finalDuration = result.duration || prev.duration || 120;
+        const resolvedDuration = typeof result?.duration === 'number' ? result.duration : (session.duration || 120);
+        setSession((prev) => {
+          const finalDuration = typeof result?.duration === 'number' ? result.duration : (prev.duration || 120);
           const summaryStr = result?.summary ? (typeof result.summary === 'string' ? result.summary : JSON.stringify(result.summary)) : undefined;
           persistCompletedCallSnapshot(prev, lead, resolvedLeadId, finalDuration, summaryStr);
 
@@ -867,7 +934,7 @@ export const AICalling: React.FC = () => {
         });
 
         toast.success('Call ended. AI is generating the executive summary...', {
-          description: `Duration: ${formatDuration(result.duration)}`,
+          description: `Duration: ${formatDuration(resolvedDuration)}`,
           duration: 3000
         });
 
@@ -912,15 +979,26 @@ export const AICalling: React.FC = () => {
         toast.success('Conversation concluded. Executive debrief generated.');
       }, 750);
     }
-  }, [isRealVoiceCall, backendSessionId, clearAllTimeouts, safeTimeout, formatDuration, resolvedLeadId, lead]);
+  }, [isRealVoiceCall, backendSessionId, session.carrier, session.duration, clearAllTimeouts, safeTimeout, formatDuration, resolvedLeadId, lead]);
 
   useEffect(() => {
     handleEndCallRef.current = handleEndCall;
   }, [handleEndCall]);
 
   const handleCancelConnecting = async () => {
+    callAttemptIdRef.current += 1;
     clearAllTimeouts();
-    if (statusPollingRef.current) clearInterval(statusPollingRef.current);
+    if (statusPollingRef.current) {
+      clearInterval(statusPollingRef.current);
+      statusPollingRef.current = null;
+    }
+    statusAbortRef.current?.abort();
+    statusAbortRef.current = null;
+    pollInFlightRef.current = false;
+    if (wsRef.current) {
+      wsRef.current.close();
+      wsRef.current = null;
+    }
 
     // If real call was started, clean it up
     if (backendSessionId) {

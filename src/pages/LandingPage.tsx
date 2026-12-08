@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { Suspense, lazy, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   AnimatedFeatureCarousel,
@@ -13,7 +13,28 @@ import { Bot, ArrowRight, PhoneCall, Sparkles, CheckCircle2 } from 'lucide-react
 import { useI18n } from '../i18n/i18nContext';
 import { LanguageSelector } from '../components/ui/LanguageSelector';
 import { useAuth } from '../context/AuthContext';
-import { CurtainIntro } from '../components/intro/CurtainIntro';
+import { BrandLogo } from '../components/ui/BrandLogo';
+
+const CurtainIntro = lazy(() =>
+  import('../components/intro/CurtainIntro').then((m) => ({ default: m.CurtainIntro }))
+);
+
+class IntroFallbackBoundary extends React.Component<
+  { onFail: () => void; children: React.ReactNode },
+  { failed: boolean }
+> {
+  state = { failed: false };
+  static getDerivedStateFromError() {
+    return { failed: true };
+  }
+  componentDidCatch(err: Error) {
+    console.warn('[CurtainIntro] Skipping intro after load/runtime error:', err);
+    this.props.onFail();
+  }
+  render() {
+    return this.state.failed ? null : this.props.children;
+  }
+}
 
 // Resets automatically on browser refresh, while avoiding re-blocking SPA back navigation.
 let introCompletedInSession = false;
@@ -39,20 +60,30 @@ export const LandingPage: React.FC = () => {
   };
 
   return (
-    <div className="min-h-screen bg-app text-foreground relative overflow-hidden select-none">
-      {showIntro && <CurtainIntro onComplete={handleIntroComplete} />}
+    <div className="min-h-screen bg-app text-foreground relative overflow-x-clip select-none">
+      {showIntro && (
+        <IntroFallbackBoundary onFail={handleIntroComplete}>
+          <Suspense
+            fallback={<div className="fixed inset-0 z-50 bg-white" aria-hidden="true" />}
+          >
+            <CurtainIntro onComplete={handleIntroComplete} />
+          </Suspense>
+        </IntroFallbackBoundary>
+      )}
 
       <div aria-hidden={showIntro}>
       {/* Background Spotlight Beam */}
       <SpotlightCursor />
 
       {/* TOP MARKETING BAR */}
-      <header className="border-b border-border-subtle bg-surface-0/80 backdrop-blur-md sticky top-0 z-40 px-4 sm:px-6 py-3 sm:py-4 flex items-center justify-between">
-        <div className="flex items-center gap-2 sm:gap-3 cursor-pointer" onClick={() => handleLaunchWorkstation('/dashboard')}>
-          <img
-            src="/logo.png"
-            alt="Vidur AI Sales Agent"
-            className="h-9 sm:h-10 w-auto object-contain dark:bg-white/95 dark:px-2.5 dark:py-1 dark:rounded-xl"
+      <header className="border-b border-border-subtle bg-surface-0/80 backdrop-blur-md sticky top-0 z-40 px-4 sm:px-6 py-3 sm:py-4 flex flex-wrap items-center justify-between gap-2">
+        <div className="flex items-center gap-2 sm:gap-3 cursor-pointer shrink-0" onClick={() => handleLaunchWorkstation('/dashboard')}>
+          <BrandLogo
+            variant="full"
+            eager
+            sizes="(max-width: 640px) 120px, 160px"
+            pictureClassName="inline-flex items-center shrink-0 dark:bg-white/95 dark:px-2.5 dark:py-1 dark:rounded-xl"
+            className="h-9 sm:h-10 w-auto object-contain"
           />
           <span className="hidden sm:inline-flex text-[9px] sm:text-[10px] bg-primary-muted text-primary font-semibold font-mono px-2 py-0.5 rounded border border-primary/30">
             PRO 3.0

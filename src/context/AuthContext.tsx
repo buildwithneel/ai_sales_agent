@@ -1,5 +1,5 @@
-import React, { createContext, useContext, useState, useEffect, useCallback } from 'react';
-import { setServiceToken } from '../services/dataBackboneService';
+import React, { createContext, useContext, useState, useEffect, useCallback, useMemo } from 'react';
+import { setServiceToken } from '../services/authTokenStore';
 
 // ---------------------------------------------------------------------------
 // Types
@@ -43,7 +43,11 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   // ── sessionStorage persistence ──
   // Survives page refreshes within the same tab.
   // Cleared automatically when the browser window/tab is closed.
-  const [token, setToken] = useState<string | null>(() => sessionStorage.getItem(TOKEN_KEY));
+  const [token, setToken] = useState<string | null>(() => {
+    const saved = sessionStorage.getItem(TOKEN_KEY);
+    if (saved) setServiceToken(saved);
+    return saved;
+  });
   const [user, setUser] = useState<AuthUser | null>(() => {
     try {
       const raw = sessionStorage.getItem(USER_KEY);
@@ -80,9 +84,10 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   useEffect(() => {
     if (!token) return;
     setServiceToken(token);
-    let cancelled = false;
+    const controller = new AbortController();
     fetch(`${API_BASE}/api/auth/me`, {
       headers: { Authorization: `Bearer ${token}` },
+      signal: controller.signal,
     })
       .then((res) => {
         if (res.status === 401 || res.status === 403) {
@@ -91,7 +96,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         return res.ok ? res.json() : null;
       })
       .then((me) => {
-        if (!cancelled && me && me.user_id) {
+        if (!controller.signal.aborted && me && me.user_id) {
           setUser({
             user_id: me.user_id,
             email: me.email,
@@ -101,15 +106,19 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           });
         }
       })
-      .catch(() => {
-        if (!cancelled) {
+      .catch((err) => {
+        if (controller.signal.aborted || (err instanceof DOMException && err.name === 'AbortError')) {
+          return;
+        }
+        // Only invalidate persisted session on explicit auth failure (401/403), not temporary offline/network outages
+        if (err instanceof Error && err.message === 'Session expired') {
           setToken(null);
           setUser(null);
           setServiceToken(null);
         }
       });
     return () => {
-      cancelled = true;
+      controller.abort();
     };
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -237,8 +246,13 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     sessionStorage.removeItem(USER_KEY);
   }, [token]);
 
+  const value = useMemo<AuthContextValue>(
+    () => ({ user, token, isAdmin, isAuthenticated, login, register, changePassword, logout, loading }),
+    [user, token, isAdmin, isAuthenticated, login, register, changePassword, logout, loading]
+  );
+
   return (
-    <AuthContext.Provider value={{ user, token, isAdmin, isAuthenticated, login, register, changePassword, logout, loading }}>
+    <AuthContext.Provider value={value}>
       {children}
     </AuthContext.Provider>
   );

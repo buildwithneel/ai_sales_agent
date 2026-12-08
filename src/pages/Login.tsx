@@ -14,6 +14,7 @@ import { useAuth } from '../context/AuthContext';
 import { useI18n } from '../i18n/i18nContext';
 import { LanguageSelector } from '../components/ui/LanguageSelector';
 import { ThemeToggle } from '../components/ui/ThemeToggle';
+import { BrandLogo } from '../components/ui/BrandLogo';
 
 export const Login: React.FC = () => {
   const { t } = useI18n();
@@ -57,9 +58,9 @@ export const Login: React.FC = () => {
     prefersReducedMotion
       ? {}
       : {
-          initial: { opacity: 0, y: 18, filter: 'blur(6px)' },
-          animate: { opacity: 1, y: 0, filter: 'blur(0px)' },
-          transition: { duration: 0.55, delay, ease: [0.16, 1, 0.3, 1] as const },
+          initial: { opacity: 0, y: 16 },
+          animate: { opacity: 1, y: 0 },
+          transition: { duration: 0.48, delay, ease: [0.16, 1, 0.3, 1] as const },
         };
 
   return (
@@ -75,10 +76,12 @@ export const Login: React.FC = () => {
         <div className="w-full max-w-md flex flex-col gap-6">
           {/* Brand Mark */}
           <motion.div {...reveal(0.05)} className="flex items-center">
-            <img
-              src="/logo.png"
-              alt="Vidur AI Sales Agent"
-              className="h-11 sm:h-12 w-auto object-contain dark:bg-white/95 dark:px-3 dark:py-1.5 dark:rounded-xl dark:shadow-sm transition-all duration-300"
+            <BrandLogo
+              variant="full"
+              priority
+              sizes="(max-width: 640px) 150px, 180px"
+              pictureClassName="inline-flex items-center shrink-0 dark:bg-white/95 dark:px-3 dark:py-1.5 dark:rounded-xl dark:shadow-sm transition-all duration-300"
+              className="h-11 sm:h-12 w-auto object-contain"
             />
           </motion.div>
 
@@ -230,9 +233,9 @@ export const Login: React.FC = () => {
         aria-hidden="true"
       >
         <motion.div
-          initial={prefersReducedMotion ? false : { opacity: 0, x: -32, filter: 'blur(8px)' }}
-          animate={prefersReducedMotion ? undefined : { opacity: 1, x: 0, filter: 'blur(0px)' }}
-          transition={{ duration: 0.75, delay: 0.2, ease: [0.16, 1, 0.3, 1] }}
+          initial={prefersReducedMotion ? false : { opacity: 0, x: -24 }}
+          animate={prefersReducedMotion ? undefined : { opacity: 1, x: 0 }}
+          transition={{ duration: 0.65, delay: 0.16, ease: [0.16, 1, 0.3, 1] }}
           className="relative w-full h-full rounded-3xl overflow-hidden border border-zinc-200/80 bg-[#EEF2FF] shadow-lg dark:border-white/10 dark:bg-[#141530] dark:shadow-none transition-all duration-300"
         >
           {/* Light Mode Pastel Periwinkle, Lavender & Rose Backdrop */}
@@ -309,9 +312,9 @@ export const Login: React.FC = () => {
           {/* Bottom-Centered Frosted Glass Card */}
           <div className="absolute bottom-8 inset-x-6 flex justify-center">
             <motion.div
-              initial={prefersReducedMotion ? false : { opacity: 0, y: 28, scale: 0.96, filter: 'blur(6px)' }}
-              animate={prefersReducedMotion ? undefined : { opacity: 1, y: 0, scale: 1, filter: 'blur(0px)' }}
-              transition={{ duration: 0.65, delay: 0.55, ease: [0.16, 1, 0.3, 1] }}
+              initial={prefersReducedMotion ? false : { opacity: 0, y: 24, scale: 0.96 }}
+              animate={prefersReducedMotion ? undefined : { opacity: 1, y: 0, scale: 1 }}
+              transition={{ duration: 0.55, delay: 0.45, ease: [0.16, 1, 0.3, 1] }}
               className="flex items-start gap-3.5 rounded-3xl bg-white/75 backdrop-blur-xl border border-white/80 p-5 w-full max-w-xs shadow-xl dark:bg-zinc-900/55 dark:border-white/10 dark:shadow-2xl transition-colors duration-300"
             >
               <div className="w-10 h-10 rounded-2xl bg-violet-500/15 border border-violet-500/25 flex items-center justify-center text-violet-600 dark:bg-violet-500/20 dark:border-violet-400/30 dark:text-violet-300 shrink-0 transition-colors duration-300">

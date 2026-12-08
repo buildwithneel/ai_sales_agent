@@ -19,7 +19,7 @@ export interface PriorityOpportunitiesProps {
   };
 }
 
-export const PriorityOpportunities: React.FC<PriorityOpportunitiesProps> = ({
+export const PriorityOpportunities: React.FC<PriorityOpportunitiesProps> = React.memo(({
   opportunities,
   onCallOpportunity,
   className = '',
@@ -64,7 +64,7 @@ export const PriorityOpportunities: React.FC<PriorityOpportunitiesProps> = ({
         </div>
 
         {/* Tab Filters */}
-        <div className="flex items-center gap-1 text-xs bg-surface-1 p-1 rounded-lg border border-border-subtle">
+        <div className="flex flex-wrap items-center gap-1 text-xs bg-surface-1 p-1 rounded-lg border border-border-subtle max-w-full">
           <button
             type="button"
             onClick={() => handleTabClick('all')}
@@ -197,4 +197,4 @@ export const PriorityOpportunities: React.FC<PriorityOpportunitiesProps> = ({
       </div>
     </div>
   );
-};
+});

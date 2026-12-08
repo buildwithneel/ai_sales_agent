@@ -1,5 +1,6 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { motion } from 'framer-motion';
+import { useViewportAnimationState } from '../../../hooks/useViewportAnimationState';
 
 export interface AnimatedTypingEffectProps {
   text: string;
@@ -16,35 +17,60 @@ export const AnimatedTypingEffect: React.FC<AnimatedTypingEffectProps> = ({
   className = '',
   onComplete,
 }) => {
-  const [displayedText, setDisplayedText] = useState('');
-  const [isDone, setIsDone] = useState(false);
+  const containerRef = useRef<HTMLSpanElement>(null);
+  const { shouldAnimate, prefersReducedMotion } = useViewportAnimationState(containerRef, 0.05);
+  const [displayedText, setDisplayedText] = useState(() => (prefersReducedMotion ? text : ''));
+  const [isDone, setIsDone] = useState(prefersReducedMotion);
+  const indexRef = useRef(0);
+  const onCompleteRef = useRef(onComplete);
+  const notifiedTextRef = useRef<string | null>(null);
 
   useEffect(() => {
+    onCompleteRef.current = onComplete;
+  }, [onComplete]);
+
+  useEffect(() => {
+    indexRef.current = 0;
+    notifiedTextRef.current = null;
+    if (prefersReducedMotion) {
+      setDisplayedText(text);
+      setIsDone(true);
+      return;
+    }
     setDisplayedText('');
     setIsDone(false);
-    let index = 0;
+  }, [text, prefersReducedMotion]);
+
+  useEffect(() => {
+    if (isDone && notifiedTextRef.current !== text) {
+      notifiedTextRef.current = text;
+      onCompleteRef.current?.();
+    }
+  }, [isDone, text]);
+
+  useEffect(() => {
+    if (prefersReducedMotion || isDone || !shouldAnimate) return;
 
     const timer = setInterval(() => {
-      if (index < text.length) {
-        setDisplayedText(text.slice(0, index + 1));
-        index++;
+      if (indexRef.current < text.length) {
+        indexRef.current += 1;
+        setDisplayedText(text.slice(0, indexRef.current));
       } else {
         setIsDone(true);
         clearInterval(timer);
-        if (onComplete) onComplete();
       }
     }, speed);
 
     return () => clearInterval(timer);
-  }, [text, speed, onComplete]);
+  }, [text, speed, shouldAnimate, prefersReducedMotion, isDone]);
 
   return (
-    <span className={`inline-block font-sans leading-relaxed ${className}`}>
+    <span ref={containerRef} className={`inline-block font-sans leading-relaxed ${className}`}>
       {displayedText}
       {cursor && !isDone && (
         <motion.span
-          animate={{ opacity: [1, 0] }}
-          transition={{ repeat: Infinity, duration: 0.7 }}
+          animate={shouldAnimate ? { opacity: [1, 0] } : { opacity: 1 }}
+          transition={shouldAnimate ? { repeat: Infinity, duration: 0.7 } : { duration: 0 }}
           className="inline-block ml-0.5 font-semibold text-primary"
         >
           |

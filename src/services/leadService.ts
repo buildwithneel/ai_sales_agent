@@ -18,7 +18,10 @@ export class LeadDiscoveryService {
    * Discover leads by calling the backend which searches DuckDuckGo, company websites, etc.
    * No client-side mock fallback — if backend is unreachable or fails, throw so UI displays error state.
    */
-  async discoverLeads(params: DiscoverLeadsParams = {}): Promise<DiscoveredLead[]> {
+  async discoverLeads(
+    params: DiscoverLeadsParams = {},
+    signal?: AbortSignal
+  ): Promise<DiscoveredLead[]> {
     const query = params.query || '';
     const limit = params.limit || 6;
 
@@ -36,6 +39,7 @@ export class LeadDiscoveryService {
         method: 'POST',
         headers,
         body: JSON.stringify({ query, limit }),
+        signal,
       });
 
       if (response.ok) {
@@ -43,7 +47,14 @@ export class LeadDiscoveryService {
         return data.leads || [];
       }
     } catch (err) {
+      if (signal?.aborted || (err instanceof DOMException && err.name === 'AbortError')) {
+        throw err;
+      }
       console.warn('[LeadDiscovery] Primary endpoint failed:', err);
+    }
+
+    if (signal?.aborted) {
+      throw new DOMException('Aborted', 'AbortError');
     }
 
     // Try alternate endpoint
@@ -52,6 +63,7 @@ export class LeadDiscoveryService {
         method: 'POST',
         headers,
         body: JSON.stringify({ query, limit }),
+        signal,
       });
 
       if (altResponse.ok) {
@@ -59,6 +71,9 @@ export class LeadDiscoveryService {
         return altData.leads || [];
       }
     } catch (err) {
+      if (signal?.aborted || (err instanceof DOMException && err.name === 'AbortError')) {
+        throw err;
+      }
       console.warn('[LeadDiscovery] Alternate endpoint failed:', err);
     }
 

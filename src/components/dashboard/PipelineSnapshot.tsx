@@ -8,7 +8,7 @@ export interface PipelineSnapshotProps {
   className?: string;
 }
 
-export const PipelineSnapshot: React.FC<PipelineSnapshotProps> = ({ metrics, className = '' }) => {
+export const PipelineSnapshot: React.FC<PipelineSnapshotProps> = React.memo(({ metrics, className = '' }) => {
   const getMetricIcon = (id: string) => {
     if (id.includes('signals')) return <Zap className="w-4 h-4 text-babyPink" />;
     if (id.includes('high-intent')) return <Target className="w-4 h-4 text-pastelPetal" />;
@@ -107,6 +107,6 @@ export const PipelineSnapshot: React.FC<PipelineSnapshotProps> = ({ metrics, cla
       })}
     </div>
   );
-};
+});
 
 export default PipelineSnapshot;

@@ -25,11 +25,15 @@ export const CampaignDetail: React.FC = () => {
   });
 
   useEffect(() => {
-    if (id) {
-      dataBackboneService.getCampaign(id).then((camp) => {
-        if (camp) setCampaign(camp);
-      });
-    }
+    if (!id) return;
+    const controller = new AbortController();
+    dataBackboneService
+      .getCampaign(id, { signal: controller.signal })
+      .then((camp) => {
+        if (!controller.signal.aborted && camp) setCampaign(camp);
+      })
+      .catch(() => {});
+    return () => controller.abort();
   }, [id]);
 
   return (

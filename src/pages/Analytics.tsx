@@ -1,4 +1,4 @@
-import React, { useState, useMemo, useCallback, useEffect } from 'react';
+import React, { useState, useMemo, useCallback, useEffect, useRef } from 'react';
 import { DateRangePreset } from '../types/analytics';
 import { mockAnalyticsDataByRange } from '../data/mockAnalytics';
 import { AnalyticsHeader } from '../components/analytics/AnalyticsHeader';
@@ -29,13 +29,41 @@ export const Analytics: React.FC = () => {
   const [dataset, setDataset] = useState<SalesAnalyticsDataset>(() => {
     return mockAnalyticsDataByRange[dateRange] || mockAnalyticsDataByRange['30d'];
   });
+  const activeRequestSeqRef = useRef(0);
+  const metricsAbortRef = useRef<AbortController | null>(null);
+  const isMountedRef = useRef(true);
+
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+      metricsAbortRef.current?.abort();
+    };
+  }, []);
 
   const loadMetrics = useCallback((range: DateRangePreset, start?: string, end?: string) => {
-    dataBackboneService.getAnalyticsMetrics(range, start, end).then((data) => {
-      if (data) {
-        setDataset(data);
-      }
-    });
+    metricsAbortRef.current?.abort();
+    const controller = new AbortController();
+    metricsAbortRef.current = controller;
+
+    const reqId = ++activeRequestSeqRef.current;
+    return dataBackboneService
+      .getAnalyticsMetrics(range, start, end, { signal: controller.signal })
+      .then((data) => {
+        if (
+          isMountedRef.current &&
+          !controller.signal.aborted &&
+          reqId === activeRequestSeqRef.current &&
+          data
+        ) {
+          setDataset(data);
+        }
+      })
+      .catch((err: unknown) => {
+        if (controller.signal.aborted || (err instanceof DOMException && err.name === 'AbortError')) {
+          return;
+        }
+      });
   }, []);
 
   useEffect(() => {
@@ -61,16 +89,14 @@ export const Analytics: React.FC = () => {
     setIsRefreshing(true);
     const start = dateRange === 'custom' ? customStartDate : undefined;
     const end = dateRange === 'custom' ? customEndDate : undefined;
-    dataBackboneService
-      .getAnalyticsMetrics(dateRange, start, end)
-      .then((data) => {
-        if (data) setDataset(data);
-        setIsRefreshing(false);
-      })
-      .catch(() => {
-        setIsRefreshing(false);
+    loadMetrics(dateRange, start, end)
+      .catch(() => {})
+      .finally(() => {
+        if (isMountedRef.current) {
+          setIsRefreshing(false);
+        }
       });
-  }, [dateRange, customStartDate, customEndDate]);
+  }, [dateRange, customStartDate, customEndDate, loadMetrics]);
 
   const handleResetFilter = useCallback(() => {
     setDateRange('30d');
@@ -89,7 +115,10 @@ export const Analytics: React.FC = () => {
       return currentDataset.trendChartData;
     }
     if (currentDataset.callPerformance.totalCalls === 0) {
-      return [{ label: dateRange === 'today' ? 'Today' : 'Period', value: 0 }];
+      return [
+        { label: dateRange === 'today' ? 'Start' : 'Period Start', value: 0 },
+        { label: dateRange === 'today' ? 'Today' : 'Current', value: 0 },
+      ];
     }
     return [
       { label: 'Start', value: 0 },

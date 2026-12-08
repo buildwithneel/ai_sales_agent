@@ -1,3 +1,4 @@
+import React from 'react';
 import { Compass, Flame, PhoneCall, CalendarCheck } from 'lucide-react';
 import { Button } from '../ui/Button';
 import { useNavigate } from 'react-router-dom';
@@ -21,7 +22,7 @@ export interface DashboardHeaderProps {
   isScanning?: boolean;
 }
 
-export const DashboardHeader: React.FC<DashboardHeaderProps> = ({
+export const DashboardHeader: React.FC<DashboardHeaderProps> = React.memo(({
   workspaceName,
   division,
   shiftBriefing,
@@ -72,12 +73,12 @@ export const DashboardHeader: React.FC<DashboardHeaderProps> = ({
       </div>
 
       {/* Right: Filter Segment + Action */}
-      <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+      <div className="flex flex-wrap items-center gap-2.5 max-w-full shrink-0">
         {/* Quick Filter Segmented Control */}
         <div
           role="tablist"
           aria-label="Dashboard views"
-          className="flex items-center p-1 bg-surface-1 rounded-lg border border-border-subtle text-xs gap-1"
+          className="flex items-center p-1 bg-surface-1 rounded-lg border border-border-subtle text-xs gap-1 max-w-full overflow-x-auto scrollbar-none"
         >
           {filterOptions.map((opt) => {
             const Icon = opt.icon;
@@ -126,6 +127,6 @@ export const DashboardHeader: React.FC<DashboardHeaderProps> = ({
       </div>
     </div>
   );
-};
+});
 
 export default DashboardHeader;

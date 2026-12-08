@@ -1,5 +1,5 @@
 import React from 'react';
-import { motion } from 'framer-motion';
+import { motion, useReducedMotion } from 'framer-motion';
 
 export interface MagicTextRevealProps {
   text: string;
@@ -14,6 +14,7 @@ export const MagicTextReveal: React.FC<MagicTextRevealProps> = ({
   delay = 0.2,
   highlightWords = ['CONVERSATIONS', 'BUYING INTENT', 'VIDUR'],
 }) => {
+  const prefersReducedMotion = useReducedMotion();
   const words = text.split(' ');
 
   const container = {
@@ -28,7 +29,7 @@ export const MagicTextReveal: React.FC<MagicTextRevealProps> = ({
     visible: {
       opacity: 1,
       y: 0,
-      filter: 'blur(0px)',
+      scale: 1,
       transition: {
         type: 'spring',
         damping: 18,
@@ -37,17 +38,17 @@ export const MagicTextReveal: React.FC<MagicTextRevealProps> = ({
     },
     hidden: {
       opacity: 0,
-      y: 20,
-      filter: 'blur(8px)',
+      y: 16,
+      scale: 0.97,
     },
   };
 
   return (
     <motion.h1
       className={`font-extrabold tracking-tight flex flex-wrap gap-x-3 gap-y-1 ${className}`}
-      variants={container}
-      initial="hidden"
-      animate="visible"
+      variants={prefersReducedMotion ? undefined : container}
+      initial={prefersReducedMotion ? false : 'hidden'}
+      animate={prefersReducedMotion ? undefined : 'visible'}
     >
       {words.map((word, index) => {
         const cleanWord = word.replace(/[^a-zA-Z]/g, '');
@@ -58,7 +59,7 @@ export const MagicTextReveal: React.FC<MagicTextRevealProps> = ({
         return (
           <motion.span
             key={index}
-            variants={child}
+            variants={prefersReducedMotion ? undefined : child}
             className={`inline-block ${
               isHighlight
                 ? 'bg-gradient-to-r from-amber-400 via-primary to-blue-400 bg-clip-text text-transparent drop-shadow-sm'

@@ -50,9 +50,13 @@ async function parseErrorResponse(res: Response, fallback: string): Promise<ApiR
 }
 
 export const businessService = {
-  async listBusinesses(token: string | null): Promise<BackendBusiness[]> {
+  async listBusinesses(
+    token: string | null,
+    options?: { signal?: AbortSignal }
+  ): Promise<BackendBusiness[]> {
     const res = await fetch(`${API_BASE}/api/businesses?page=1&page_size=50`, {
       headers: buildHeaders(token, false),
+      signal: options?.signal,
     });
     if (!res.ok) {
       throw await parseErrorResponse(res, 'Failed to load businesses.');
@@ -108,12 +112,14 @@ export const businessService = {
 
   async getAnalysisStatus(
     token: string | null,
-    businessId: string
+    businessId: string,
+    options?: { signal?: AbortSignal }
   ): Promise<BusinessAnalysisStatusResponse> {
     const res = await fetch(
       `${API_BASE}/api/businesses/${encodeURIComponent(businessId)}/analysis`,
       {
         headers: buildHeaders(token, false),
+        signal: options?.signal,
       }
     );
     if (!res.ok) {

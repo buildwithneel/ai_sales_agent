@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import {
   Users,
   Shield,
@@ -75,37 +75,68 @@ export const AdminUsers: React.FC = () => {
 
   const API_BASE = import.meta.env.VITE_API_URL || 'http://localhost:8000';
 
+  const usersAbortRef = useRef<AbortController | null>(null);
+  const usageAbortRef = useRef<AbortController | null>(null);
+  const isMountedRef = useRef(true);
+
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+      usersAbortRef.current?.abort();
+      usageAbortRef.current?.abort();
+    };
+  }, []);
+
   const fetchPlatformUsers = useCallback(async () => {
+    usersAbortRef.current?.abort();
+    const controller = new AbortController();
+    usersAbortRef.current = controller;
+
     setIsLoading(true);
     setApiError(null);
     try {
       const res = await fetch(`${API_BASE}/api/admin/users`, {
         headers: token ? { Authorization: `Bearer ${token}` } : {},
+        signal: controller.signal,
       });
+      if (!isMountedRef.current || controller.signal.aborted) return;
       if (res.status === 403 || res.status === 401) {
         setApiError('Access denied. Admin privileges required to manage users.');
         return;
       }
       if (res.ok) {
         const data = await res.json();
+        if (!isMountedRef.current || controller.signal.aborted) return;
         setPlatformUsers(data);
       } else {
         setApiError('Failed to load users. Please try again.');
       }
-    } catch {
+    } catch (err: unknown) {
+      if (!isMountedRef.current || controller.signal.aborted || (err instanceof DOMException && err.name === 'AbortError')) {
+        return;
+      }
       setApiError('Could not connect to the server. Please check that the backend is running.');
     } finally {
-      setIsLoading(false);
+      if (isMountedRef.current && !controller.signal.aborted) {
+        setIsLoading(false);
+      }
     }
-  }, [API_BASE]);
+  }, [API_BASE, token]);
 
   const fetchUsageUsers = useCallback(async () => {
+    usageAbortRef.current?.abort();
+    const controller = new AbortController();
+    usageAbortRef.current = controller;
     try {
       const res = await fetch(`${API_BASE}/api/admin/users-usage`, {
         headers: token ? { Authorization: `Bearer ${token}` } : {},
+        signal: controller.signal,
       });
+      if (!isMountedRef.current || controller.signal.aborted) return;
       if (res.ok) {
         const data = await res.json();
+        if (!isMountedRef.current || controller.signal.aborted) return;
         if (data && data.length > 0) {
           setUsageUsers(data);
         }
@@ -113,7 +144,7 @@ export const AdminUsers: React.FC = () => {
     } catch {
       // Fallback
     }
-  }, [API_BASE]);
+  }, [API_BASE, token]);
 
   useEffect(() => {
     fetchPlatformUsers();
@@ -243,18 +274,37 @@ export const AdminUsers: React.FC = () => {
     }
   };
 
-  const filteredPlatformUsers = platformUsers.filter(
-    (u) =>
-      u.email.toLowerCase().includes(query.toLowerCase()) ||
-      (u.full_name && u.full_name.toLowerCase().includes(query.toLowerCase())) ||
-      u.role.toLowerCase().includes(query.toLowerCase())
+  const normalizedQuery = query.toLowerCase();
+
+  const filteredPlatformUsers = useMemo(
+    () =>
+      platformUsers.filter(
+        (u) =>
+          u.email.toLowerCase().includes(normalizedQuery) ||
+          (u.full_name && u.full_name.toLowerCase().includes(normalizedQuery)) ||
+          u.role.toLowerCase().includes(normalizedQuery)
+      ),
+    [platformUsers, normalizedQuery]
   );
 
-  const filteredUsageUsers = usageUsers.filter(
-    (u) =>
-      u.email.toLowerCase().includes(query.toLowerCase()) ||
-      u.full_name.toLowerCase().includes(query.toLowerCase()) ||
-      u.subscription_tier.toLowerCase().includes(query.toLowerCase())
+  const closeAddModal = useCallback(() => {
+    setIsAddModalOpen(false);
+    setAddName('');
+    setAddEmail('');
+    setAddPassword('');
+    setAddRole('sales_rep');
+    setAddMustChange(true);
+  }, []);
+
+  const filteredUsageUsers = useMemo(
+    () =>
+      usageUsers.filter(
+        (u) =>
+          u.email.toLowerCase().includes(normalizedQuery) ||
+          (u.full_name && u.full_name.toLowerCase().includes(normalizedQuery)) ||
+          (u.subscription_tier && u.subscription_tier.toLowerCase().includes(normalizedQuery))
+      ),
+    [usageUsers, normalizedQuery]
   );
 
   return (
@@ -509,7 +559,8 @@ export const AdminUsers: React.FC = () => {
               </div>
               <button
                 type="button"
-                onClick={() => setIsAddModalOpen(false)}
+                onClick={closeAddModal}
+                aria-label="Close modal"
                 className="p-1 rounded-lg text-foreground-tertiary hover:text-foreground"
               >
                 <X className="w-5 h-5" />
@@ -582,7 +633,7 @@ export const AdminUsers: React.FC = () => {
                   type="button"
                   variant="secondary"
                   size="sm"
-                  onClick={() => setIsAddModalOpen(false)}
+                  onClick={closeAddModal}
                 >
                   Cancel
                 </Button>

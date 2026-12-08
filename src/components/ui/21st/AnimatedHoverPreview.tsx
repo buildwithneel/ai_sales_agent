@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { Building, Sparkles, User, TrendingUp, CheckCircle2 } from 'lucide-react';
 
@@ -24,12 +24,41 @@ export const AnimatedHoverPreview: React.FC<AnimatedHoverPreviewProps> = ({
   className = '',
 }) => {
   const [isHovered, setIsHovered] = useState(false);
+  const containerRef = useRef<HTMLDivElement>(null);
+  const lastPointerTypeRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    if (!isHovered) return;
+    const handleOutside = (event: PointerEvent) => {
+      if (containerRef.current && !containerRef.current.contains(event.target as Node)) {
+        setIsHovered(false);
+      }
+    };
+    document.addEventListener('pointerdown', handleOutside);
+    return () => document.removeEventListener('pointerdown', handleOutside);
+  }, [isHovered]);
 
   return (
     <div
+      ref={containerRef}
       className={`relative inline-block ${className}`}
-      onMouseEnter={() => setIsHovered(true)}
-      onMouseLeave={() => setIsHovered(false)}
+      onPointerDown={(e) => {
+        lastPointerTypeRef.current = e.pointerType;
+      }}
+      onPointerEnter={(e) => {
+        if (e.pointerType === 'mouse') setIsHovered(true);
+      }}
+      onPointerLeave={(e) => {
+        if (e.pointerType === 'mouse') setIsHovered(false);
+      }}
+      onFocus={() => {
+        if (lastPointerTypeRef.current !== 'touch') {
+          setIsHovered(true);
+        }
+        lastPointerTypeRef.current = null;
+      }}
+      onBlur={() => setIsHovered(false)}
+      onClick={() => setIsHovered((prev) => !prev)}
     >
       {/* Trigger Link/Element */}
       <span className="underline decoration-primary/40 underline-offset-4 font-semibold text-foreground hover:text-primary transition-colors cursor-pointer">

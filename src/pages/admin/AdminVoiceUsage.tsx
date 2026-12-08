@@ -39,26 +39,31 @@ export const AdminVoiceUsage: React.FC = () => {
   const API_BASE = import.meta.env.VITE_API_URL || 'http://localhost:8000';
 
   useEffect(() => {
+    const controller = new AbortController();
     const fetchUsage = async () => {
       setIsLoading(true);
       try {
         const res = await fetch(`${API_BASE}/api/admin/voice-usage`, {
           headers: token ? { Authorization: `Bearer ${token}` } : {},
+          signal: controller.signal,
         });
-        if (res.ok) {
+        if (!controller.signal.aborted && res.ok) {
           const telemetry = await res.json();
-          if (telemetry) {
+          if (!controller.signal.aborted && telemetry) {
             setData(telemetry);
           }
         }
       } catch {
         // fallback
       } finally {
-        setIsLoading(false);
+        if (!controller.signal.aborted) {
+          setIsLoading(false);
+        }
       }
     };
     fetchUsage();
-  }, []);
+    return () => controller.abort();
+  }, [API_BASE, token]);
 
   return (
     <div className="space-y-6 pb-12">

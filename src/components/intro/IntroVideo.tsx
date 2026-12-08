@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Play, Volume2, VolumeX } from 'lucide-react';
 import introVideoSrc from '../../../video/index.mp4';
 
@@ -8,12 +8,15 @@ interface IntroVideoProps {
   onVideoReady: () => void;
   paused?: boolean;
   showControls?: boolean;
+  visualFallback?: boolean;
+  fallbackDropping?: boolean;
 }
 
 /**
- * Headless HTMLVideoElement controller feeding "video/index.mp4" into Three.js VideoTexture.
- * Starts unmuted with default audio enabled; if strict browser policy blocks cold unmuted autoplay,
- * falls back seamlessly to muted playback and unmutes immediately on the first user interaction.
+ * Single HTMLVideoElement controller feeding "video/index.mp4" into THREE.VideoTexture
+ * (or rendering full-bleed inside the descending curtain when WebGL is unsupported).
+ * Starts unmuted with default audio enabled; falls back seamlessly to muted autoplay if blocked
+ * and unlocks audio on first user interaction.
  */
 export const IntroVideo: React.FC<IntroVideoProps> = ({
   videoRef,
@@ -21,51 +24,135 @@ export const IntroVideo: React.FC<IntroVideoProps> = ({
   onVideoReady,
   paused = false,
   showControls = true,
+  visualFallback = false,
+  fallbackDropping = false,
 }) => {
   const [autoplayBlocked, setAutoplayBlocked] = useState(false);
   const [isMuted, setIsMuted] = useState(false);
   const [policyMutedFallback, setPolicyMutedFallback] = useState(false);
   const [loadFailed, setLoadFailed] = useState(false);
+  const userMutedRef = useRef(false);
+  const policyMutedRef = useRef(false);
+  const preferMetadataPreload =
+    typeof window !== 'undefined' &&
+    (window.innerWidth < 768 ||
+      Boolean((navigator as Navigator & { connection?: { saveData?: boolean } }).connection?.saveData));
 
-  const attemptUnmutedPlay = useCallback(() => {
+  // Manage media source lifecycle cleanly (including React 18 StrictMode remounts)
+  useEffect(() => {
     const el = videoRef.current;
     if (!el) return;
-    el.muted = false;
-    setIsMuted(false);
-    setPolicyMutedFallback(false);
-    const p = el.play();
-    if (p && typeof p.catch === 'function') {
-      p.catch(() => {
-        el.muted = true;
-        setIsMuted(true);
-        setPolicyMutedFallback(true);
-        el.play().catch(() => {
-          setAutoplayBlocked(true);
-        });
-      });
+    if (!el.getAttribute('src')) {
+      el.src = introVideoSrc;
     }
+    return () => {
+      el.pause();
+      el.removeAttribute('src');
+      el.load();
+    };
   }, [videoRef]);
+
+  const attemptPlay = useCallback(
+    (isCancelled: () => boolean) => {
+      const el = videoRef.current;
+      if (!el || isCancelled()) return;
+
+      const preferMuted = userMutedRef.current || policyMutedRef.current;
+      el.muted = preferMuted;
+      setIsMuted(preferMuted);
+      if (!preferMuted) {
+        setPolicyMutedFallback(false);
+      }
+
+      const p = el.play();
+      if (p && typeof p.catch === 'function') {
+        p.catch((err: unknown) => {
+          if (isCancelled()) return;
+          if (err instanceof DOMException && err.name === 'AbortError') {
+            return;
+          }
+          el.muted = true;
+          setIsMuted(true);
+          if (!userMutedRef.current) {
+            policyMutedRef.current = true;
+            setPolicyMutedFallback(true);
+          }
+          el.play().catch((innerErr: unknown) => {
+            if (isCancelled()) return;
+            if (innerErr instanceof DOMException && innerErr.name === 'AbortError') {
+              return;
+            }
+            setAutoplayBlocked(true);
+          });
+        });
+      }
+    },
+    [videoRef]
+  );
 
   useEffect(() => {
     const el = videoRef.current;
     if (!el) return;
 
-    if (paused) {
-      el.pause();
-      return;
+    let cancelled = false;
+    let wasPlayingBeforeHide = false;
+    let pendingInitialPlay = !paused && document.hidden;
+    const isCancelled = () => cancelled;
+
+    const handleVisibility = () => {
+      if (cancelled) return;
+      if (document.hidden) {
+        if (!el.paused) {
+          wasPlayingBeforeHide = true;
+          el.pause();
+        }
+      } else if (!paused && (wasPlayingBeforeHide || visualFallback || pendingInitialPlay)) {
+        wasPlayingBeforeHide = false;
+        pendingInitialPlay = false;
+        attemptPlay(isCancelled);
+      }
+    };
+
+    if (visualFallback) {
+      document.addEventListener('visibilitychange', handleVisibility);
     }
 
-    attemptUnmutedPlay();
-  }, [videoRef, paused, attemptUnmutedPlay]);
+    if (paused || document.hidden) {
+      el.pause();
+      if (!paused && document.hidden && !visualFallback) {
+        document.addEventListener('visibilitychange', handleVisibility, { once: true });
+      }
+      return () => {
+        cancelled = true;
+        document.removeEventListener('visibilitychange', handleVisibility);
+      };
+    }
+
+    attemptPlay(isCancelled);
+    return () => {
+      cancelled = true;
+      document.removeEventListener('visibilitychange', handleVisibility);
+    };
+  }, [videoRef, paused, visualFallback, attemptPlay]);
 
   // If browser policy forced temporary mute on cold load, automatically restore audio on first interaction
   useEffect(() => {
     if (!policyMutedFallback) return;
 
-    const unlockAudio = () => {
+    const unlockAudio = (event: Event) => {
+      if (
+        event.target instanceof Element &&
+        event.target.closest('[data-intro-audio-toggle="true"]')
+      ) {
+        return;
+      }
+      window.removeEventListener('pointerdown', unlockAudio, { capture: true });
+      window.removeEventListener('keydown', unlockAudio, { capture: true });
+
       const el = videoRef.current;
-      if (!el) return;
+      if (!el || userMutedRef.current) return;
       el.muted = false;
+      policyMutedRef.current = false;
       setIsMuted(false);
       setPolicyMutedFallback(false);
       el.play().catch(() => {
@@ -73,8 +160,8 @@ export const IntroVideo: React.FC<IntroVideoProps> = ({
       });
     };
 
-    window.addEventListener('pointerdown', unlockAudio, { once: true, capture: true });
-    window.addEventListener('keydown', unlockAudio, { once: true, capture: true });
+    window.addEventListener('pointerdown', unlockAudio, { capture: true });
+    window.addEventListener('keydown', unlockAudio, { capture: true });
     return () => {
       window.removeEventListener('pointerdown', unlockAudio, { capture: true });
       window.removeEventListener('keydown', unlockAudio, { capture: true });
@@ -84,6 +171,8 @@ export const IntroVideo: React.FC<IntroVideoProps> = ({
   const handleManualPlay = () => {
     const el = videoRef.current;
     if (!el) return;
+    userMutedRef.current = false;
+    policyMutedRef.current = false;
     el.muted = false;
     setIsMuted(false);
     setPolicyMutedFallback(false);
@@ -91,6 +180,7 @@ export const IntroVideo: React.FC<IntroVideoProps> = ({
       .then(() => setAutoplayBlocked(false))
       .catch(() => {
         el.muted = true;
+        policyMutedRef.current = true;
         setIsMuted(true);
         el.play()
           .then(() => setAutoplayBlocked(false))
@@ -102,45 +192,71 @@ export const IntroVideo: React.FC<IntroVideoProps> = ({
     const el = videoRef.current;
     if (!el) return;
     const nextMuted = !isMuted;
+    userMutedRef.current = nextMuted;
+    policyMutedRef.current = false;
     el.muted = nextMuted;
     setIsMuted(nextMuted);
     setPolicyMutedFallback(false);
-    if (!nextMuted && el.paused) {
+    if (!nextMuted && el.paused && !paused) {
       el.play().catch(() => {});
     }
   };
 
+  const videoEl = (
+    <video
+      ref={videoRef}
+      src={introVideoSrc}
+      autoPlay={!paused}
+      muted={isMuted}
+      playsInline
+      preload={paused || preferMetadataPreload ? 'metadata' : 'auto'}
+      crossOrigin="anonymous"
+      onLoadedData={onVideoReady}
+      onCanPlay={onVideoReady}
+      onEnded={onVideoEnded}
+      onError={() => {
+        setLoadFailed(true);
+        onVideoEnded();
+      }}
+      className={visualFallback ? 'w-full h-full object-cover' : undefined}
+      style={
+        visualFallback
+          ? undefined
+          : {
+              position: 'fixed',
+              top: '-4px',
+              left: '-4px',
+              width: '2px',
+              height: '2px',
+              opacity: 0.001,
+              pointerEvents: 'none',
+            }
+      }
+      aria-hidden={!visualFallback}
+    />
+  );
+
   return (
     <>
-      {/* Hidden non-display-none video decoder supplying THREE.VideoTexture */}
-      <video
-        ref={videoRef}
-        src={introVideoSrc}
-        autoPlay
-        muted={isMuted}
-        playsInline
-        preload="auto"
-        crossOrigin="anonymous"
-        onLoadedMetadata={onVideoReady}
-        onCanPlay={onVideoReady}
-        onEnded={onVideoEnded}
-        onError={() => setLoadFailed(true)}
-        style={{
-          position: 'fixed',
-          top: '-4px',
-          left: '-4px',
-          width: '2px',
-          height: '2px',
-          opacity: 0.001,
-          pointerEvents: 'none',
-        }}
-        aria-hidden="true"
-      />
+      {visualFallback ? (
+        <div
+          className="fixed inset-0 z-20 pointer-events-none transition-transform duration-1000 ease-in overflow-hidden bg-white"
+          style={{
+            transform: fallbackDropping ? 'translateY(105%)' : 'translateY(0%)',
+          }}
+          aria-hidden="true"
+        >
+          {videoEl}
+        </div>
+      ) : (
+        videoEl
+      )}
 
       {/* Minimal white-frosted audio toggle pill in top-right corner */}
       {showControls && !autoplayBlocked && !loadFailed && (
         <button
           type="button"
+          data-intro-audio-toggle="true"
           onClick={handleToggleMute}
           aria-label={isMuted ? 'Enable intro audio' : 'Mute intro audio'}
           className="fixed top-4 right-4 sm:top-6 sm:right-6 z-40 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-white/85 hover:bg-white text-slate-900 border border-slate-200/80 backdrop-blur-md text-xs font-medium shadow-lg transition-colors"

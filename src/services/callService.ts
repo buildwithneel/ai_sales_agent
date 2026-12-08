@@ -342,9 +342,13 @@ class CallService {
   /**
    * Get current call status
    */
-  async getCallStatus(sessionId: string): Promise<CallStatusResponse> {
+  async getCallStatus(
+    sessionId: string,
+    options?: { signal?: AbortSignal }
+  ): Promise<CallStatusResponse> {
     const response = await fetch(`${this.baseUrl}/api/call/${sessionId}/status`, {
       headers: getAuthHeaders(false),
+      signal: options?.signal,
     });
 
     if (!response.ok) {
@@ -583,7 +587,10 @@ class CallService {
   /**
    * List Calendly booking tracking sessions
    */
-  async listCalendlyTrackings(status?: string): Promise<{ items: CalendlyTrackingItem[]; total: number }> {
+  async listCalendlyTrackings(
+    status?: string,
+    options?: { signal?: AbortSignal }
+  ): Promise<{ items: CalendlyTrackingItem[]; total: number }> {
     const token = getStoredAuthToken();
     const headers: Record<string, string> = { 'Content-Type': 'application/json' };
     if (token) headers['Authorization'] = `Bearer ${token}`;
@@ -592,7 +599,7 @@ class CallService {
       ? `${this.baseUrl}/api/calendly/trackings?status=${encodeURIComponent(status)}`
       : `${this.baseUrl}/api/calendly/trackings`;
 
-    const response = await fetch(url, { headers });
+    const response = await fetch(url, { headers, signal: options?.signal });
     if (!response.ok) {
       const err = await response.json().catch(() => ({}));
       throw new Error(typeof err.detail === 'string' ? err.detail : 'Failed to fetch Calendly trackings');

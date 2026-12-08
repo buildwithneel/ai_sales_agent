@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { DateRangePreset } from '../../types/analytics';
 import { Calendar, BarChart3, RefreshCw, FileDown } from 'lucide-react';
 import { toast } from 'sonner';
@@ -29,6 +29,7 @@ export const AnalyticsHeader: React.FC<AnalyticsHeaderProps> = ({
   isRefreshing = false,
 }) => {
   const { t } = useI18n();
+  const [isExporting, setIsExporting] = useState(false);
 
   const dateOptions: { id: DateRangePreset; label: string }[] = [
     { id: 'today', label: t.analytics?.today || 'Today' },
@@ -131,9 +132,12 @@ export const AnalyticsHeader: React.FC<AnalyticsHeaderProps> = ({
           {/* Export PDF Button - High Contrast Visible Emerald Button */}
           <button
             type="button"
-            onClick={() => {
+            disabled={isExporting}
+            onClick={async () => {
+              if (isExporting) return;
+              setIsExporting(true);
               try {
-                PDFReportService.generateCallReport({
+                await PDFReportService.generateCallReport({
                   companyName: 'Executive Sales Operations Summary',
                   callId: `REPORT-${dateRange.toUpperCase()}`,
                   outcome: 'PIPELINE_SYNTHESIS',
@@ -159,13 +163,15 @@ export const AnalyticsHeader: React.FC<AnalyticsHeaderProps> = ({
                 toast.success('Analytics Summary PDF downloaded successfully');
               } catch (e) {
                 toast.error('Failed to generate analytics PDF');
+              } finally {
+                setIsExporting(false);
               }
             }}
-            className="flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 active:bg-emerald-800 text-white font-semibold border border-emerald-500 text-xs transition-all shadow-sm cursor-pointer"
+            className="flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 active:bg-emerald-800 disabled:opacity-60 text-white font-semibold border border-emerald-500 text-xs transition-all shadow-sm cursor-pointer"
             title="Download executive analytics PDF"
           >
             <FileDown className="w-3.5 h-3.5 text-white" />
-            <span className="hidden sm:inline">{t.analytics?.exportPdf || 'Export PDF'}</span>
+            <span className="hidden sm:inline">{isExporting ? 'Exporting...' : (t.analytics?.exportPdf || 'Export PDF')}</span>
           </button>
 
           {/* Refresh Button */}
