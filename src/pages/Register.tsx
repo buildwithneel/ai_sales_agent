@@ -83,31 +83,12 @@ export const Register: React.FC = () => {
         <div className="w-full max-w-md flex flex-col gap-5">
 
           {/* Brand Mark */}
-          <motion.div {...reveal(0.05)} className="flex items-center gap-3">
-            <div className="inline-flex items-center justify-center w-10 h-10 rounded-xl bg-white border border-zinc-200/90 text-violet-600 shadow-sm dark:bg-white/[0.06] dark:border-white/10 dark:text-violet-400 transition-colors duration-300">
-              <svg
-                className="w-5 h-5 text-violet-600 dark:text-violet-400 transition-colors duration-300"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="2.4"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-                aria-hidden="true"
-              >
-                <path d="M4 4l8 16 8-16" />
-                <path d="M8 4l4 8 4-8" />
-              </svg>
-            </div>
-
-            <div className="flex flex-col">
-              <span className="text-sm font-semibold tracking-tight text-[#0F172A] dark:text-[#FAFAFA] transition-colors duration-300">
-                Vidur
-              </span>
-              <span className="text-xs text-[#64748B] dark:text-[#A1A1AA] transition-colors duration-300">
-                {t.navigation?.aiSalesPlatform || 'Autonomous B2B Sales Platform'}
-              </span>
-            </div>
+          <motion.div {...reveal(0.05)} className="flex items-center">
+            <img
+              src="/logo.png"
+              alt="Vidur AI Sales Agent"
+              className="h-11 sm:h-12 w-auto object-contain dark:bg-white/95 dark:px-3 dark:py-1.5 dark:rounded-xl dark:shadow-sm transition-all duration-300"
+            />
           </motion.div>
 
           {/* Hero Heading */}

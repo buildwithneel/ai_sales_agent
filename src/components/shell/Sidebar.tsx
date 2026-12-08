@@ -50,35 +50,21 @@ export const Sidebar: React.FC<SidebarProps> = ({
       <div className="p-4 border-b border-border-subtle flex items-center justify-between shrink-0 h-16">
         <NavLink
           to="/dashboard"
-          className="flex items-center gap-2.5 min-w-0 group"
-          title="Vidur - AI Sales Platform"
+          className="flex items-center gap-2 min-w-0 group"
+          title="Vidur - AI Sales Agent"
         >
-          {/* Restrained Geometric Vidur Brand Aperture */}
-          <div className="w-8 h-8 rounded-lg bg-surface-1 border border-primary/40 flex items-center justify-center text-primary shrink-0 shadow-xs group-hover:border-primary transition-colors">
-            <svg
-              className="w-4 h-4 text-primary transition-transform group-hover:scale-105"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="2.4"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-            >
-              <path d="M4 4l8 16 8-16" />
-              <path d="M8 4l4 8 4-8" />
-            </svg>
-          </div>
-
-          {!isCollapsed && (
-            <div className="min-w-0 flex-1">
-              <div className="text-h4 font-bold text-foreground tracking-tight flex items-center gap-1.5 leading-none">
-                <span>Vidur</span>
-                <span className="text-[10px] font-mono uppercase bg-primary-muted text-primary px-1.5 py-0.2 rounded border border-primary/30 font-semibold">
-                  OS
-                </span>
-              </div>
-              <div className="text-[11px] text-foreground-tertiary truncate mt-0.5">{t.navigation.aiSalesPlatform || 'AI Sales Platform'}</div>
-            </div>
+          {isCollapsed ? (
+            <img
+              src="/logo-icon.png"
+              alt="Vidur"
+              className="w-8 h-8 object-contain shrink-0 transition-transform group-hover:scale-105"
+            />
+          ) : (
+            <img
+              src="/logo.png"
+              alt="Vidur AI Sales Agent"
+              className="h-9 w-auto max-w-[168px] object-contain dark:bg-white/95 dark:px-2 dark:py-0.5 dark:rounded-lg transition-transform group-hover:scale-[1.02]"
+            />
           )}
         </NavLink>
 

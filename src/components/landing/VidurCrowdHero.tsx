@@ -554,31 +554,11 @@ export const VidurCrowdHero: React.FC<VidurCrowdHeroProps> = ({
               />
             )}
 
-            {/* Vidur Geometric V + Voice Waveform (inspired by public/favicon.svg) */}
-            <svg viewBox="0 0 100 100" fill="none" className="w-9 h-9">
-              <defs>
-                <linearGradient id="vidur-hero-beacon-grad" x1="22" y1="28" x2="78" y2="72" gradientUnits="userSpaceOnUse">
-                  <stop stopColor="#CDB4DB" />
-                  <stop offset="0.5" stopColor="#A2D2FF" />
-                  <stop offset="1" stopColor="#818CF8" />
-                </linearGradient>
-              </defs>
-              <path
-                d="M 22 28 L 50 72 L 78 28"
-                stroke="url(#vidur-hero-beacon-grad)"
-                strokeWidth="7.5"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-              />
-              <circle cx="22" cy="28" r="4.5" fill="#FFAFCC" />
-              <circle cx="78" cy="28" r="4.5" fill="#A2D2FF" />
-              <circle cx="50" cy="72" r="4.5" fill="#818CF8" />
-              <line x1="38" y1="46" x2="38" y2="54" stroke="#F1F5F9" strokeWidth="3" strokeLinecap="round" />
-              <line x1="44" y1="42" x2="44" y2="58" stroke="#F1F5F9" strokeWidth="3" strokeLinecap="round" />
-              <line x1="50" y1="38" x2="50" y2="62" stroke="#F1F5F9" strokeWidth="3" strokeLinecap="round" />
-              <line x1="56" y1="42" x2="56" y2="58" stroke="#F1F5F9" strokeWidth="3" strokeLinecap="round" />
-              <line x1="62" y1="46" x2="62" y2="54" stroke="#F1F5F9" strokeWidth="3" strokeLinecap="round" />
-            </svg>
+            <img
+              src="/logo-icon.png"
+              alt="Vidur AI"
+              className="w-10 h-10 object-contain drop-shadow-sm"
+            />
           </div>
 
           {/* AI Reasoning / Voice Hook Typewriter Pill */}

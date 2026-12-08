@@ -180,11 +180,8 @@ export const CurtainIntro: React.FC<CurtainIntroProps> = ({ onComplete }) => {
 
       {/* Minimal Floating White-Silk Brand Badge */}
       {showInteractiveControls && (
-        <div className="fixed top-4 sm:top-6 left-4 sm:left-8 z-40 flex items-center gap-2.5 px-3 py-1.5 rounded-full bg-white/85 border border-slate-200/80 backdrop-blur-md pointer-events-none shadow-lg">
-          <Sparkles className="w-3.5 h-3.5 text-slate-800" />
-          <span className="text-xs font-bold tracking-[0.18em] text-slate-900 font-mono">
-            VIDUR
-          </span>
+        <div className="fixed top-4 sm:top-6 left-4 sm:left-8 z-40 flex items-center px-3 py-1.5 rounded-full bg-white/95 border border-slate-200/80 backdrop-blur-md pointer-events-none shadow-lg">
+          <img src="/logo.png" alt="Vidur AI Sales Agent" className="h-7 w-auto object-contain" />
         </div>
       )}
 

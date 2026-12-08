@@ -49,18 +49,14 @@ export const LandingPage: React.FC = () => {
       {/* TOP MARKETING BAR */}
       <header className="border-b border-border-subtle bg-surface-0/80 backdrop-blur-md sticky top-0 z-40 px-4 sm:px-6 py-3 sm:py-4 flex items-center justify-between">
         <div className="flex items-center gap-2 sm:gap-3 cursor-pointer" onClick={() => handleLaunchWorkstation('/dashboard')}>
-          <div className="w-8 h-8 sm:w-9 sm:h-9 rounded-xl bg-primary flex items-center justify-center text-primary-foreground font-bold shadow-md shadow-primary/30">
-            <Bot className="w-4 h-4 sm:w-5 sm:h-5" />
-          </div>
-          <div>
-            <div className="text-xs sm:text-small font-extrabold tracking-tight font-mono text-foreground flex items-center gap-2">
-              <span>VIDUR</span>
-              <span className="text-[9px] sm:text-[10px] bg-pastelPetal/20 text-pastelPetal font-semibold px-1.5 sm:px-2 py-0.5 rounded border border-pastelPetal/40">
-                PRO 3.0
-              </span>
-            </div>
-            <div className="text-[10px] sm:text-[11px] text-foreground-tertiary">AI Sales Platform</div>
-          </div>
+          <img
+            src="/logo.png"
+            alt="Vidur AI Sales Agent"
+            className="h-9 sm:h-10 w-auto object-contain dark:bg-white/95 dark:px-2.5 dark:py-1 dark:rounded-xl"
+          />
+          <span className="hidden sm:inline-flex text-[9px] sm:text-[10px] bg-pastelPetal/20 text-pastelPetal font-semibold font-mono px-2 py-0.5 rounded border border-pastelPetal/40">
+            PRO 3.0
+          </span>
         </div>
 
         <div className="flex items-center gap-2 sm:gap-3">

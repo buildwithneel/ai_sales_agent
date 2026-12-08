@@ -114,8 +114,8 @@ export const PWAInstallBanner: React.FC = () => {
         <div className="fixed bottom-4 left-4 right-4 md:left-auto md:right-6 md:w-96 z-50 animate-in fade-in slide-in-from-bottom duration-300">
           <div className="bg-surface-elevated/95 backdrop-blur-md border border-primary/30 rounded-xl p-3.5 shadow-2xl flex items-center justify-between gap-3">
             <div className="flex items-center gap-3 min-w-0">
-              <div className="w-10 h-10 rounded-lg bg-primary/15 border border-primary/30 flex items-center justify-center shrink-0 text-primary">
-                <Smartphone className="w-5 h-5" />
+              <div className="w-10 h-10 rounded-lg bg-white/90 border border-primary/30 flex items-center justify-center shrink-0 p-1">
+                <img src="/logo-icon.png" alt="Vidur App" className="w-full h-full object-contain" />
               </div>
               <div className="min-w-0">
                 <h4 className="text-xs font-semibold text-foreground truncate">Install Vidur Mobile</h4>
@@ -151,8 +151,8 @@ export const PWAInstallBanner: React.FC = () => {
           <div className="bg-surface-elevated border border-border-strong rounded-2xl max-w-md w-full p-5 shadow-2xl space-y-4">
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-2.5">
-                <div className="w-9 h-9 rounded-xl bg-primary/20 border border-primary/30 flex items-center justify-center text-primary">
-                  <Smartphone className="w-5 h-5" />
+                <div className="w-9 h-9 rounded-xl bg-white/90 border border-primary/30 flex items-center justify-center p-1">
+                  <img src="/logo-icon.png" alt="Vidur App" className="w-full h-full object-contain" />
                 </div>
                 <div>
                   <h3 className="text-sm font-bold text-foreground">Install Vidur OS App</h3>

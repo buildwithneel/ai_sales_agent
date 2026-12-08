@@ -1,8 +1,10 @@
-const CACHE_NAME = 'vidur-cache-v3';
+const CACHE_NAME = 'vidur-cache-v4';
 const STATIC_ASSETS = [
   '/',
   '/index.html',
   '/manifest.json',
+  '/logo.png',
+  '/logo-icon.png',
   '/favicon.svg',
   '/pwa-icon-192.png',
   '/pwa-maskable-192.png',
