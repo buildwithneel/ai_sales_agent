@@ -32,10 +32,13 @@ export const Register: React.FC = () => {
 
     try {
       await register(email.trim(), password, name.trim());
+
       const trimmedCompany = workspaceName.trim();
+
       const target = trimmedCompany
         ? `/business/onboarding?company=${encodeURIComponent(trimmedCompany)}`
         : '/business/onboarding';
+
       navigate(target, { replace: true });
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : '';
@@ -53,7 +56,11 @@ export const Register: React.FC = () => {
       : {
           initial: { opacity: 0, y: 18, filter: 'blur(6px)' },
           animate: { opacity: 1, y: 0, filter: 'blur(0px)' },
-          transition: { duration: 0.55, delay, ease: [0.16, 1, 0.3, 1] as const },
+          transition: {
+            duration: 0.55,
+            delay,
+            ease: [0.16, 1, 0.3, 1] as const,
+          },
         };
 
   const inputWrapperClass =
@@ -64,15 +71,17 @@ export const Register: React.FC = () => {
 
   return (
     <div className="min-h-[100dvh] w-full bg-[#FAFAFA] dark:bg-[#0A0A0A] text-[#0F172A] dark:text-[#FAFAFA] flex flex-col md:flex-row relative overflow-x-hidden select-none transition-colors duration-300">
-      {/* Top-Right Controls: Theme Toggle + Preserved Language Selector */}
+
+      {/* Top-Right Controls */}
       <div className="absolute top-4 right-4 md:top-7 md:right-7 z-30 flex items-center gap-2">
         <ThemeToggle className="backdrop-blur-md shadow-xs" />
         <LanguageSelector variant="minimal" className="backdrop-blur-md" />
       </div>
 
-      {/* Left Column: Centered Registration Form */}
+      {/* Left Column: Registration Form */}
       <section className="flex-1 flex items-center justify-center px-6 py-16 sm:p-10 lg:p-12 relative z-10">
         <div className="w-full max-w-md flex flex-col gap-5">
+
           {/* Brand Mark */}
           <motion.div {...reveal(0.05)} className="flex items-center gap-3">
             <div className="inline-flex items-center justify-center w-10 h-10 rounded-xl bg-white border border-zinc-200/90 text-violet-600 shadow-sm dark:bg-white/[0.06] dark:border-white/10 dark:text-violet-400 transition-colors duration-300">
@@ -90,6 +99,7 @@ export const Register: React.FC = () => {
                 <path d="M8 4l4 8 4-8" />
               </svg>
             </div>
+
             <div className="flex flex-col">
               <span className="text-sm font-semibold tracking-tight text-[#0F172A] dark:text-[#FAFAFA] transition-colors duration-300">
                 Vidur
@@ -100,7 +110,7 @@ export const Register: React.FC = () => {
             </div>
           </motion.div>
 
-          {/* Hero Heading & Subtitle */}
+          {/* Hero Heading */}
           <div className="space-y-2">
             <motion.h1
               {...reveal(0.1)}
@@ -108,6 +118,7 @@ export const Register: React.FC = () => {
             >
               {t.auth?.registerTitle || 'Create your Vidur Account'}
             </motion.h1>
+
             <motion.p
               {...reveal(0.18)}
               className="text-sm sm:text-[15px] text-[#475569] dark:text-[#A1A1AA] leading-relaxed transition-colors duration-300"
@@ -135,6 +146,8 @@ export const Register: React.FC = () => {
             onSubmit={handleRegister}
             className="space-y-4"
           >
+
+            {/* Full Name */}
             <div>
               <label
                 htmlFor="register-name"
@@ -142,6 +155,7 @@ export const Register: React.FC = () => {
               >
                 {t.auth?.nameLabel || 'Full Name'}
               </label>
+
               <div className={inputWrapperClass}>
                 <input
                   id="register-name"
@@ -156,6 +170,7 @@ export const Register: React.FC = () => {
               </div>
             </div>
 
+            {/* Workspace Name */}
             <div>
               <label
                 htmlFor="register-workspace"
@@ -163,6 +178,7 @@ export const Register: React.FC = () => {
               >
                 {t.auth?.companyLabel || 'Business / Company Name (Optional)'}
               </label>
+
               <div className={inputWrapperClass}>
                 <input
                   id="register-workspace"
@@ -176,6 +192,7 @@ export const Register: React.FC = () => {
               </div>
             </div>
 
+            {/* Email */}
             <div>
               <label
                 htmlFor="register-email"
@@ -183,6 +200,7 @@ export const Register: React.FC = () => {
               >
                 {t.auth?.emailLabel || 'Work Email'}
               </label>
+
               <div className={inputWrapperClass}>
                 <input
                   id="register-email"
@@ -197,6 +215,7 @@ export const Register: React.FC = () => {
               </div>
             </div>
 
+            {/* Password */}
             <div>
               <label
                 htmlFor="register-password"
@@ -204,6 +223,7 @@ export const Register: React.FC = () => {
               >
                 {t.auth?.passwordLabel || 'Password'}
               </label>
+
               <div className={`relative ${inputWrapperClass}`}>
                 <input
                   id="register-password"
@@ -215,6 +235,7 @@ export const Register: React.FC = () => {
                   autoComplete="new-password"
                   className={`${inputFieldClass} pr-12`}
                 />
+
                 <button
                   type="button"
                   onClick={() => setShowPassword((prev) => !prev)}
@@ -230,6 +251,18 @@ export const Register: React.FC = () => {
               </div>
             </div>
 
+            {/* Registration Error */}
+            {error && (
+              <div
+                role="alert"
+                aria-live="assertive"
+                className="rounded-xl border border-red-500/30 bg-red-500/10 px-4 py-3 text-sm text-red-600 dark:text-red-400"
+              >
+                {error}
+              </div>
+            )}
+
+            {/* Submit Button */}
             <button
               type="submit"
               disabled={loading}
@@ -243,18 +276,22 @@ export const Register: React.FC = () => {
               ) : (
                 <>
                   <span>
-                    {t.auth?.createAccountButton || 'Create Account & Continue'}
+                    {t.auth?.createAccountButton || 'Initialize Workspace'}
                   </span>
                   <ArrowRight className="w-4 h-4 shrink-0" />
                 </>
               )}
             </button>
+
           </motion.form>
 
-          {/* Footer Link to Login & Legal Notice */}
+          {/* Footer Link */}
           <motion.div {...reveal(0.32)} className="space-y-3 pt-1 text-center">
             <div className="text-sm text-[#64748B] dark:text-[#A1A1AA] transition-colors duration-300">
-              <span>{t.auth?.alreadyHaveAccount || 'Already have an account?'}</span>{' '}
+              <span>
+                {t.auth?.alreadyHaveAccount || 'Already have an account?'}
+              </span>{' '}
+
               <Link
                 to="/login"
                 className="text-violet-600 hover:text-violet-700 dark:text-violet-400 dark:hover:text-violet-300 hover:underline font-medium transition-colors"
@@ -267,21 +304,35 @@ export const Register: React.FC = () => {
               By continuing, you agree to the Vidur Enterprise Master Services Agreement &amp; Privacy Policy.
             </p>
           </motion.div>
+
         </div>
       </section>
 
-      {/* Right Column: Theme-Adaptive Abstract Visual Panel & Glassmorphic Highlight */}
+      {/* Right Column: Visual Panel */}
       <section
         className="hidden md:block flex-1 relative p-4"
         aria-hidden="true"
       >
         <motion.div
-          initial={prefersReducedMotion ? false : { opacity: 0, x: -32, filter: 'blur(8px)' }}
-          animate={prefersReducedMotion ? undefined : { opacity: 1, x: 0, filter: 'blur(0px)' }}
-          transition={{ duration: 0.75, delay: 0.2, ease: [0.16, 1, 0.3, 1] }}
+          initial={
+            prefersReducedMotion
+              ? false
+              : { opacity: 0, x: -32, filter: 'blur(8px)' }
+          }
+          animate={
+            prefersReducedMotion
+              ? undefined
+              : { opacity: 1, x: 0, filter: 'blur(0px)' }
+          }
+          transition={{
+            duration: 0.75,
+            delay: 0.2,
+            ease: [0.16, 1, 0.3, 1],
+          }}
           className="relative w-full h-full rounded-3xl overflow-hidden border border-zinc-200/80 bg-[#EEF2FF] shadow-lg dark:border-white/10 dark:bg-[#141530] dark:shadow-none transition-all duration-300"
         >
-          {/* Light Mode Pastel Periwinkle, Lavender & Rose Backdrop */}
+
+          {/* Light Mode Background */}
           <div
             className="absolute inset-0 opacity-100 dark:opacity-0 transition-opacity duration-300"
             style={{
@@ -290,7 +341,7 @@ export const Register: React.FC = () => {
             }}
           />
 
-          {/* Dark Mode Flowing Periwinkle, Lavender & Coral Backdrop */}
+          {/* Dark Mode Background */}
           <div
             className="absolute inset-0 opacity-0 dark:opacity-100 transition-opacity duration-300"
             style={{
@@ -299,6 +350,7 @@ export const Register: React.FC = () => {
             }}
           />
 
+          {/* Abstract Waves */}
           <svg
             className="absolute inset-0 w-full h-full object-cover opacity-80 dark:opacity-90 transition-opacity duration-300"
             viewBox="0 0 800 1000"
@@ -312,18 +364,27 @@ export const Register: React.FC = () => {
                 <stop offset="72%" stopColor="#EEF2FF" stopOpacity="0.95" />
                 <stop offset="100%" stopColor="#FB7185" stopOpacity="0.7" />
               </linearGradient>
+
               <linearGradient id="vidurRegWaveB" x1="10%" y1="90%" x2="95%" y2="10%">
                 <stop offset="0%" stopColor="#4338CA" stopOpacity="0.6" />
                 <stop offset="50%" stopColor="#A5B4FC" stopOpacity="0.82" />
                 <stop offset="85%" stopColor="#F43F5E" stopOpacity="0.68" />
                 <stop offset="100%" stopColor="#1E1B4B" stopOpacity="0.4" />
               </linearGradient>
+
               <linearGradient id="vidurRegWaveC" x1="0%" y1="60%" x2="100%" y2="40%">
                 <stop offset="0%" stopColor="#818CF8" stopOpacity="0.3" />
                 <stop offset="55%" stopColor="#E0E7FF" stopOpacity="0.75" />
                 <stop offset="100%" stopColor="#F43F5E" stopOpacity="0.55" />
               </linearGradient>
-              <filter id="vidurRegBlurSoft" x="-20%" y="-20%" width="140%" height="140%">
+
+              <filter
+                id="vidurRegBlurSoft"
+                x="-20%"
+                y="-20%"
+                width="140%"
+                height="140%"
+              >
                 <feGaussianBlur stdDeviation="18" />
               </filter>
             </defs>
@@ -333,15 +394,18 @@ export const Register: React.FC = () => {
               fill="url(#vidurRegWaveB)"
               filter="url(#vidurRegBlurSoft)"
             />
+
             <path
               d="M-140 620 C 160 440, 470 280, 940 120 L 940 360 C 520 510, 210 660, -140 860 Z"
               fill="url(#vidurRegWaveA)"
             />
+
             <path
               d="M-100 840 C 180 680, 500 520, 920 360 L 920 540 C 540 690, 220 840, -100 1020 Z"
               fill="url(#vidurRegWaveC)"
               filter="url(#vidurRegBlurSoft)"
             />
+
             <path
               d="M-100 980 C 210 830, 520 690, 920 530 L 920 760 C 560 900, 250 1020, -100 1120 Z"
               fill="url(#vidurRegWaveB)"
@@ -349,35 +413,61 @@ export const Register: React.FC = () => {
             />
           </svg>
 
-          {/* Subtle vignette for glass card contrast */}
+          {/* Vignette */}
           <div className="absolute inset-0 bg-gradient-to-t from-indigo-950/15 via-transparent to-white/10 dark:from-black/55 dark:via-transparent dark:to-black/15 transition-colors duration-300" />
 
-          {/* Bottom-Centered Frosted Glass Card */}
+          {/* Bottom Glass Card */}
           <div className="absolute bottom-8 inset-x-6 flex justify-center">
             <motion.div
-              initial={prefersReducedMotion ? false : { opacity: 0, y: 28, scale: 0.96, filter: 'blur(6px)' }}
-              animate={prefersReducedMotion ? undefined : { opacity: 1, y: 0, scale: 1, filter: 'blur(0px)' }}
-              transition={{ duration: 0.65, delay: 0.55, ease: [0.16, 1, 0.3, 1] }}
+              initial={
+                prefersReducedMotion
+                  ? false
+                  : {
+                      opacity: 0,
+                      y: 28,
+                      scale: 0.96,
+                      filter: 'blur(6px)',
+                    }
+              }
+              animate={
+                prefersReducedMotion
+                  ? undefined
+                  : {
+                      opacity: 1,
+                      y: 0,
+                      scale: 1,
+                      filter: 'blur(0px)',
+                    }
+              }
+              transition={{
+                duration: 0.65,
+                delay: 0.55,
+                ease: [0.16, 1, 0.3, 1],
+              }}
               className="flex items-start gap-3.5 rounded-3xl bg-white/75 backdrop-blur-xl border border-white/80 p-5 w-full max-w-xs shadow-xl dark:bg-zinc-900/55 dark:border-white/10 dark:shadow-2xl transition-colors duration-300"
             >
               <div className="w-10 h-10 rounded-2xl bg-violet-500/15 border border-violet-500/25 flex items-center justify-center text-violet-600 dark:bg-violet-500/20 dark:border-violet-400/30 dark:text-violet-300 shrink-0 transition-colors duration-300">
                 <Sparkles className="w-5 h-5" />
               </div>
+
               <div className="space-y-1 text-sm leading-snug">
                 <div className="flex flex-col">
                   <span className="font-medium text-[#0F172A] dark:text-[#FAFAFA] transition-colors duration-300">
                     Vidur Voice BDR
                   </span>
+
                   <span className="text-xs text-[#475569] dark:text-[#A1A1AA] transition-colors duration-300">
                     Autonomous Revenue OS
                   </span>
                 </div>
+
                 <p className="text-xs text-[#334155] dark:text-[#E4E4E7]/85 leading-relaxed pt-1 transition-colors duration-300">
                   Real-time buying intent signals, sub-500ms AI voice outreach, and automated pipeline qualification in one workspace.
                 </p>
               </div>
             </motion.div>
           </div>
+
         </motion.div>
       </section>
     </div>
