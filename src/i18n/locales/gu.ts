@@ -364,6 +364,14 @@ export const gu: TranslationKeys = {
     pricingLabel: 'કિંમત મોડેલ',
     targetRegionsLabel: 'લક્ષ્ય વિસ્તારો',
     emptyLeadsNotice: 'આ વ્યવસાય માટે હજુ સુધી કોઈ લીડ્સ કે કૉલ્સ નોંધાયા નથી. લાઇવ પાઇપલાઇન જોવા માટે લીડ્સ શોધો અથવા ઝુંબેશ શરૂ કરો.',
+    editBusiness: 'વ્યવસાય સંપાદિત કરો',
+    editPageTitle: 'તમારો વ્યવસાય સંપાદિત કરો',
+    editWizardSubtitle: 'વ્યવસાય વિગતો અપડેટ કરો અને AI ફરી કેલિબ્રેટ કરો',
+    editReviewTitle: 'સમીક્ષા કરો અને વ્યવસાય ફેરફારો સાચવો',
+    editReviewSubtitle: 'નીચે અપડેટ કરેલી વ્યવસાય વિગતો ચકાસો. સાચવતા જ તમારું કાર્યક્ષેત્ર અપડેટ થશે અને પૃષ્ઠભૂમિમાં AI વિશ્લેષણ તાજું થશે.',
+    saveChangesButton: 'ફેરફારો સાચવો અને ફરી વિશ્લેષણ કરો',
+    savingChangesButton: 'ફેરફારો સાચવાઈ રહ્યા છે...',
+    updatedSuccessToast: 'વ્યવસાય અપડેટ થયો! પૃષ્ઠભૂમિમાં AI વિશ્લેષણ તાજું થઈ રહ્યું છે.',
   },
 
   analytics: {

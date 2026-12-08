@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import { useParams, useSearchParams } from 'react-router-dom';
 import { toast } from 'sonner';
+import { useAuth } from '../context/AuthContext';
 import { getCallResultData } from '../data/mockCallResults';
 import { CallResultData } from '../types/callResults';
 import { RecommendationState, FollowUpItem, DismissReason } from '../types/followUp';
@@ -45,6 +46,7 @@ import {
 export const CallResults: React.FC = () => {
   const { callId, id } = useParams<{ callId?: string; id?: string }>();
   const [searchParams, setSearchParams] = useSearchParams();
+  const { token } = useAuth();
 
   const activeCallId = searchParams.get('scenario') || callId || id || 'call-101';
   const [data, setData] = useState<CallResultData>(() => getCallResultData(activeCallId));
@@ -81,15 +83,8 @@ export const CallResults: React.FC = () => {
     // Also synchronize live call from backend if activeCallId is 'latest' or starts with 'call-snap'
     if (activeCallId === 'latest' || activeCallId.startsWith('call-snap') || activeCallId.includes('razorpay')) {
       const apiBase = ((import.meta.env.VITE_API_URL as string) || 'http://localhost:8000').replace(/\/+$/, '');
-      const storedToken = (() => {
-        try {
-          return sessionStorage.getItem('vidur_auth_token');
-        } catch {
-          return null;
-        }
-      })();
       fetch(`${apiBase}/api/calls/latest`, {
-        headers: storedToken ? { Authorization: `Bearer ${storedToken}` } : {},
+        headers: token ? { Authorization: `Bearer ${token}` } : {},
       })
         .then((res) => (res.ok ? res.json() : null))
         .then((json) => {
@@ -123,7 +118,7 @@ export const CallResults: React.FC = () => {
         })
         .catch(() => {});
     }
-  }, [activeCallId]);
+  }, [activeCallId, token]);
 
   const jumpTimersRef = React.useRef<NodeJS.Timeout[]>([]);
 

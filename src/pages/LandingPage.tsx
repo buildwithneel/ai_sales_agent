@@ -54,7 +54,7 @@ export const LandingPage: React.FC = () => {
             alt="Vidur AI Sales Agent"
             className="h-9 sm:h-10 w-auto object-contain dark:bg-white/95 dark:px-2.5 dark:py-1 dark:rounded-xl"
           />
-          <span className="hidden sm:inline-flex text-[9px] sm:text-[10px] bg-pastelPetal/20 text-pastelPetal font-semibold font-mono px-2 py-0.5 rounded border border-pastelPetal/40">
+          <span className="hidden sm:inline-flex text-[9px] sm:text-[10px] bg-primary-muted text-primary font-semibold font-mono px-2 py-0.5 rounded border border-primary/30">
             PRO 3.0
           </span>
         </div>
@@ -70,7 +70,7 @@ export const LandingPage: React.FC = () => {
           </HoverGlowButton>
           <HoverGlowButton
             onClick={() => handleLaunchWorkstation('/dashboard')}
-            className="px-3 sm:px-4 py-1.5 sm:py-2 text-[11px] sm:text-xs text-white bg-thistle hover:bg-thistle/90 rounded-xl font-semibold"
+            className="px-3 sm:px-4 py-1.5 sm:py-2 text-[11px] sm:text-xs text-primary-foreground bg-primary hover:bg-primary-hover rounded-xl font-semibold shadow-sm"
           >
             <span className="hidden sm:inline">Launch Workstation</span>
             <span className="sm:hidden">Launch</span>
@@ -90,7 +90,7 @@ export const LandingPage: React.FC = () => {
         <AnimatedContentReveal direction="up">
           <div className="text-center mb-8 sm:mb-10 space-y-2">
             <h3 className="text-xl sm:text-2xl font-bold text-foreground">{t.landing.interactiveCapabilities}</h3>
-            <p className="text-xs sm:text-sm text-foreground-tertiary max-w-xl mx-auto">
+            <p className="text-xs sm:text-sm text-foreground-secondary max-w-xl mx-auto">
               Explore our core capabilities powering autonomous B2B sales
             </p>
           </div>
@@ -150,7 +150,7 @@ export const LandingPage: React.FC = () => {
         <AnimatedContentReveal direction="up">
           <div className="text-center mb-10 sm:mb-14 space-y-2 sm:space-y-3">
             <h2 className="text-xl sm:text-2xl lg:text-3xl font-bold text-foreground">{t.landing.workflow.title}</h2>
-            <p className="text-xs sm:text-sm text-foreground-tertiary max-w-2xl mx-auto">
+            <p className="text-xs sm:text-sm text-foreground-secondary max-w-2xl mx-auto">
               {t.landing.workflow.subtitle}
             </p>
           </div>
@@ -164,7 +164,7 @@ export const LandingPage: React.FC = () => {
         <AnimatedContentReveal direction="up">
           <div className="text-center mb-10 sm:mb-14 space-y-2 sm:space-y-3">
             <h2 className="text-xl sm:text-2xl lg:text-3xl font-bold text-foreground">{t.landing.features.title}</h2>
-            <p className="text-xs sm:text-sm text-foreground-tertiary max-w-2xl mx-auto">
+            <p className="text-xs sm:text-sm text-foreground-secondary max-w-2xl mx-auto">
               {t.landing.features.subtitle}
             </p>
           </div>
@@ -175,7 +175,7 @@ export const LandingPage: React.FC = () => {
 
       {/* CTA FOOTER STRIP */}
       <footer className="py-8 sm:py-12 px-4 sm:px-6 border-t border-border-subtle bg-surface-0 text-center space-y-4">
-        <div className="text-xs font-mono text-foreground-tertiary">
+        <div className="text-xs font-mono text-foreground-secondary">
           VIDUR AI SALES PLATFORM
         </div>
         <div className="flex flex-wrap justify-center gap-3 sm:gap-4 text-xs text-foreground-secondary">

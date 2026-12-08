@@ -22,7 +22,7 @@ export const Select = React.forwardRef<HTMLSelectElement, SelectProps>(
     return (
       <div className="w-full flex flex-col gap-1.5">
         {label && (
-          <label htmlFor={selectId} className="text-small text-foreground-secondary font-medium">
+          <label htmlFor={selectId} className="text-small text-foreground font-medium">
             {label}
           </label>
         )}
@@ -45,12 +45,12 @@ export const Select = React.forwardRef<HTMLSelectElement, SelectProps>(
               </option>
             ))}
           </select>
-          <div className="absolute right-3 pointer-events-none text-foreground-tertiary">
+          <div className="absolute right-3 pointer-events-none text-slate-500 dark:text-slate-400">
             <ChevronDown className="w-4 h-4" />
           </div>
         </div>
-        {error && <p className="text-small text-danger">{error}</p>}
-        {!error && helperText && <p className="text-caption">{helperText}</p>}
+        {error && <p className="text-small text-danger font-medium">{error}</p>}
+        {!error && helperText && <p className="text-caption text-foreground-secondary">{helperText}</p>}
       </div>
     );
   }

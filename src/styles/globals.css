@@ -84,69 +84,69 @@
     --signal-urgent: var(--danger);
   }
 
-  /* Light / Day Mode - Pastel Color Scheme */
+  /* Light / Day Mode - Crisp High-Contrast Pastel Theme */
   .light,
   [data-theme='light'] {
     color-scheme: light;
 
     /* Base Surfaces - Neutral Paper Workspace */
-    --background: #FAF9F7;        /* Very soft warm white */
-    --surface: #FFFFFF;           /* Crisp clean white surface */
-    --surface-elevated: #F9F9F8;  /* Elevated panel surface */
-    --surface-muted: #F0EFF0;     /* Secondary muted background */
-    --surface-hover: #E8E6E8;     /* Interactive hover surface */
-    --surface-highlight: #E0DDE0; /* Active selection surface */
+    --background: #F4F5F7;        /* Soft neutral workspace backdrop */
+    --surface: #FFFFFF;           /* Crisp clean white card surface */
+    --surface-elevated: #F8FAFC;  /* Subtle elevated panel surface */
+    --surface-muted: #EEF2F6;     /* Secondary muted background */
+    --surface-hover: #E2E8F0;     /* Interactive hover surface */
+    --surface-highlight: #CBD5E1; /* Active selection surface */
 
     /* Pastel Palette Tokens */
-    --thistle: #CDB4DB;
-    --pastel-petal: #FFC8DD;
-    --baby-pink: #FFAFCC;
-    --icy-blue: #BDE0FE;
-    --sky-blue: #A2D2FF;
+    --thistle: #7C3AED;
+    --pastel-petal: #F472B6;
+    --baby-pink: #EC4899;
+    --icy-blue: #93C5FD;
+    --sky-blue: #3B82F6;
 
-    /* Borders - Using Pastel Colors */
-    --border: #E8E6E8;            /* Soft neutral border */
-    --border-strong: #D0CDD0;     /* High-contrast structure border */
-    --border-hover: #A2D2FF;      /* Primary focus border - Sky Blue */
-    --border-accent: #CDB4DB;     /* Accent border - Thistle */
+    /* Borders - High-Contrast Light Mode */
+    --border: #CBD5E1;            /* Crisp visible structural border */
+    --border-strong: #94A3B8;     /* High-contrast input/card border */
+    --border-hover: #6D28D9;      /* Primary focus border */
+    --border-accent: #7C3AED;     /* Accent border */
 
     /* Text & Legibility */
     --text-primary: #0F172A;      /* Deep slate charcoal (high contrast) */
-    --text-secondary: #475569;    /* Muted slate text */
-    --text-muted: #64748B;        /* Secondary metadata label */
-    --text-disabled: #94A3B8;     /* Disabled text state */
+    --text-secondary: #334155;    /* Slate-700 readable body text */
+    --text-muted: #475569;        /* Slate-600 clearly legible metadata */
+    --text-disabled: #64748B;     /* Disabled text state */
     --text-inverse: #F8FAFC;      /* Text on dark backgrounds */
 
-    /* Primary Brand Action - Thistle */
-    --primary: #9B7EAD;
-    --primary-hover: #B094C4;
-    --primary-active: #866D98;
+    /* Primary Brand Action - Accessible Deep Violet */
+    --primary: #6D28D9;
+    --primary-hover: #5B21B6;
+    --primary-active: #4C1D95;
     --primary-foreground: #FFFFFF;
-    --primary-muted: #F3EFF5;
+    --primary-muted: #EDE9FE;
 
-    /* Accent & Signals - Pastel Colors */
-    --accent: #87CEEB;
-    --accent-foreground: #0F172A;
+    /* Accent & Signals - High-Contrast Light Mode */
+    --accent: #2563EB;
+    --accent-foreground: #FFFFFF;
 
-    /* Success (Keep functional green) */
-    --success: #059669;
+    /* Success */
+    --success: #047857;
     --success-foreground: #FFFFFF;
     --success-muted: #ECFDF5;
 
-    /* Warning / High Intent - Baby Pink */
-    --warning: #E689AC;
+    /* Warning / High Intent */
+    --warning: #B45309;
     --warning-foreground: #FFFFFF;
-    --warning-muted: #FFF0F5;
+    --warning-muted: #FEF3C7;
 
-    /* Danger / Urgent - Pastel Petal */
-    --danger: #E6A4B8;
+    /* Danger / Urgent */
+    --danger: #DC2626;
     --danger-foreground: #FFFFFF;
-    --danger-muted: #FFF5F7;
+    --danger-muted: #FEF2F2;
 
-    /* Information / Neutral Action - Sky Blue */
-    --info: #87B3E6;
+    /* Information / Neutral Action */
+    --info: #1D4ED8;
     --info-foreground: #FFFFFF;
-    --info-muted: #EFF7FF;
+    --info-muted: #EFF6FF;
 
     /* Backward Compatibility Aliases */
     --bg-app: var(--background);

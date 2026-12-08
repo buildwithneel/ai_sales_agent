@@ -161,7 +161,7 @@ export const Step4TargetMarket: React.FC<Step4TargetMarketProps> = ({
                 }`}
               >
                 <div className="flex items-center gap-2 truncate">
-                  <Globe className={`w-3.5 h-3.5 shrink-0 ${isSelected ? 'text-primary' : 'text-foreground-tertiary'}`} />
+                  <Globe className={`w-3.5 h-3.5 shrink-0 ${isSelected ? 'text-primary' : 'text-foreground-secondary'}`} />
                   <span className="truncate">{geo}</span>
                 </div>
                 {isSelected && <Check className="w-3.5 h-3.5 text-primary shrink-0" />}
@@ -199,7 +199,7 @@ export const Step4TargetMarket: React.FC<Step4TargetMarketProps> = ({
                   handleAddSegment();
                 }
               }}
-              className="flex-1 bg-surface-1 border border-border-subtle rounded-lg px-3 py-1.5 text-xs text-foreground placeholder:text-foreground-tertiary focus:outline-none focus:border-primary"
+              className="flex-1 bg-surface-1 border border-border-default rounded-lg px-3 py-1.5 text-xs text-foreground placeholder:text-slate-500 dark:placeholder:text-slate-400 focus:outline-none focus:border-primary"
             />
             <button
               type="button"
@@ -220,7 +220,7 @@ export const Step4TargetMarket: React.FC<Step4TargetMarketProps> = ({
                 <button
                   type="button"
                   onClick={() => handleRemoveSegment(seg)}
-                  className="text-foreground-tertiary hover:text-signal-urgent transition-colors"
+                  className="text-foreground-secondary hover:text-signal-urgent transition-colors"
                 >
                   <X className="w-3 h-3" />
                 </button>
