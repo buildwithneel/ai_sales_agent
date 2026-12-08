@@ -1,17 +1,14 @@
 import React, { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
-  MagicTextReveal,
   AnimatedFeatureCarousel,
-  MagneticButton,
   HoverGlowButton,
-  ScrollAnimation,
   AnimatedCardDiagram,
   SpotlightCursor,
   AnimatedTabs,
   AnimatedContentReveal,
-  AnimatedHoverPreview,
 } from '../components/ui/21st';
+import { VidurCrowdHero } from '../components/landing/VidurCrowdHero';
 import { Bot, ArrowRight, PhoneCall, Sparkles, CheckCircle2 } from 'lucide-react';
 import { useI18n } from '../i18n/i18nContext';
 import { LanguageSelector } from '../components/ui/LanguageSelector';
@@ -73,45 +70,11 @@ export const LandingPage: React.FC = () => {
         </div>
       </header>
 
-      {/* HERO SECTION - Clean, minimal, above the fold */}
-      <section className="relative min-h-[85vh] flex items-center justify-center px-4 sm:px-6 max-w-6xl mx-auto text-center">
-        <ScrollAnimation direction="up">
-          <div className="max-w-4xl mx-auto flex flex-col items-center space-y-6 sm:space-y-8">
-            <MagicTextReveal
-              text={t.landing.heroTitle}
-              className="text-2xl sm:text-4xl lg:text-5xl xl:text-6xl text-center justify-center leading-tight font-bold"
-            />
-            <p className="text-sm sm:text-base lg:text-lg text-foreground-secondary max-w-2xl mx-auto leading-relaxed">
-              {t.landing.heroDescription}
-            </p>
-
-            {/* HERO CALL TO ACTION */}
-            <div className="flex flex-wrap items-center justify-center gap-3 sm:gap-4 pt-4">
-              <MagneticButton
-                onClick={() => handleLaunchWorkstation('/dashboard')}
-                className="px-5 sm:px-7 py-3 sm:py-4 text-sm sm:text-base font-bold text-white bg-thistle hover:bg-thistle/90 shadow-xl shadow-thistle/20"
-              >
-                <span>{t.landing.exploreDashboard}</span>
-                <ArrowRight className="w-4 h-4 sm:w-5 sm:h-5 ml-2" />
-              </MagneticButton>
-              <MagneticButton
-                type="button"
-                onClick={() => navigate('/register')}
-                className="px-5 sm:px-6 py-3 sm:py-4 text-sm sm:text-base font-semibold rounded-xl border border-border-default bg-surface-1 hover:bg-surface-elevated text-foreground"
-              >
-                {t.landing?.registerBusiness || 'Register Your Business'}
-              </MagneticButton>
-            </div>
-
-            {/* Scroll indicator */}
-            <div className="pt-8 sm:pt-12 animate-bounce">
-              <div className="w-6 h-10 rounded-full border-2 border-border-strong flex items-start justify-center p-2">
-                <div className="w-1.5 h-1.5 rounded-full bg-primary animate-pulse" />
-              </div>
-            </div>
-          </div>
-        </ScrollAnimation>
-      </section>
+      {/* HERO SECTION */}
+      <VidurCrowdHero
+        onExploreDashboard={() => handleLaunchWorkstation('/dashboard')}
+        onRegisterBusiness={() => navigate('/register')}
+      />
 
       {/* FEATURE INTERACTIVE TABS - Now below fold for clean hero */}
       <section className="py-16 sm:py-20 px-4 sm:px-6 max-w-5xl mx-auto border-t border-border-subtle/60">
