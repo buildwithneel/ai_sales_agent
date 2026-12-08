@@ -486,15 +486,22 @@ class AIBrain:
         full_response = ""
 
         # Stream tokens from LLM and segment into complete sentences
-        for token in self._stream_raw_tokens(messages):
-            sentence_buffer += token
-            full_response += token
+        try:
+            for token in self._stream_raw_tokens(messages):
+                sentence_buffer += token
+                full_response += token
 
-            # Check if we have reached a sentence boundary
-            sentence = self._extract_sentence(sentence_buffer)
-            if sentence:
-                yield sentence
-                sentence_buffer = sentence_buffer[len(sentence):].lstrip()
+                # Check if we have reached a sentence boundary
+                sentence = self._extract_sentence(sentence_buffer)
+                if sentence:
+                    yield sentence
+                    sentence_buffer = sentence_buffer[len(sentence):].lstrip()
+        except Exception as exc:
+            if not full_response:
+                print(f"[AI] Brain streaming fallback notice ({exc}); returning offline fallback.")
+                fallback = self._get_fallback_response(detected_language)
+                full_response = fallback
+                sentence_buffer = fallback
 
         # Yield any remaining text as the final sentence
         remaining = sentence_buffer.strip()
