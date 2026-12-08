@@ -44,15 +44,10 @@ class ParamEngine:
     def load(self):
         if self._loaded:
             return
-        from typing import TypedDict
-        import transformers.utils
-        class LossKwargs(TypedDict, total=False):
-            num_items_in_batch: int
-        transformers.utils.LossKwargs = LossKwargs
-
+        # Guard the optional local-model path before importing torch/transformers.
+        # The API/CI dependency set does not install transformers, and remote
+        # model code must never be imported when the security flag is disabled.
         from app.core.config import get_settings
-        import torch
-        from transformers import AutoTokenizer, AutoModelForCausalLM
 
         allow_remote = bool(getattr(get_settings(), "ALLOW_REMOTE_MODEL_CODE", False))
         if not allow_remote:
@@ -60,6 +55,15 @@ class ParamEngine:
                 "Loading models with trust_remote_code=True is disabled by default. "
                 "Set ALLOW_REMOTE_MODEL_CODE=true explicitly only for trusted, pinned revisions."
             )
+
+        from typing import TypedDict
+        import transformers.utils
+        class LossKwargs(TypedDict, total=False):
+            num_items_in_batch: int
+        transformers.utils.LossKwargs = LossKwargs
+
+        import torch
+        from transformers import AutoTokenizer, AutoModelForCausalLM
         revision = os.getenv("PARAM_MODEL_REVISION", "main")
         print(f"[AI] Loading local model {self.model_id} (revision={revision})...")
         t0 = time.time()
