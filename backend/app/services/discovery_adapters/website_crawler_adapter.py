@@ -81,15 +81,18 @@ class CompanyWebsiteCrawlerAdapter(SourceAdapter):
         return True
 
     def crawl_url(self, target_url: str) -> Optional[str]:
-        """Live HTTP fetch for a target company domain/RFP page."""
+        """SSRF-safe bounded HTTP fetch for a target company domain/RFP page."""
         try:
-            req = urllib.request.Request(
+            from app.core.ssrf import safe_http_get
+            status_code, _, raw = safe_http_get(
                 target_url,
-                headers={"User-Agent": "VidurCommercialDiscovery/2.0 (+https://vidur.example.com)"}
+                max_bytes=100_000,
+                timeout=3.0,
+                headers={"User-Agent": "VidurCommercialDiscovery/2.0 (+https://vidur.example.com)"},
             )
-            with urllib.request.urlopen(req, timeout=3.0) as response:
-                content = response.read().decode("utf-8", errors="ignore")
-                return content[:10000]
+            if status_code >= 400:
+                return None
+            return raw.decode("utf-8", errors="ignore")[:10000]
         except Exception:
             return None
 

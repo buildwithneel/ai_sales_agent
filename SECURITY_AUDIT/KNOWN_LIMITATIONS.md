@@ -1,0 +1,22 @@
+# Known Limitations & Operational Caveats — Vidur AI Sales OS
+
+This document records verified architectural caveats, environmental dependencies, and upstream package findings that remain outside pure code-level remediation or require infrastructure configuration in deployment.
+
+## 1. Infrastructure & External Dependencies Required for Production Guarantees
+- **Multi-Worker Coordination (`REDIS_URL`):** By default (single-worker or local dev without `REDIS_URL`), `TTLScaledStore` and `_ACTIVE_TWILIO_STREAMS` live in process memory (`SessionCoordinator` no-ops gracefully without Redis). Multi-worker production deployments must configure `REDIS_URL` so distributed rate limits, call state, and media stream tracking synchronize across workers.
+- **SQLite vs. PostgreSQL Concurrency:** Development uses local SQLite (`check_same_thread=False`), which lacks row-level `SELECT ... FOR UPDATE` locks. Production and staging must use managed PostgreSQL (`DATABASE_URL` & `ALEMBIC_DATABASE_URL`) so database-level locking (`CallerSafetySetting.with_for_update()`, `CallWebhookEvent` concurrency, and `CallService` lock checks) operates deterministically across workers.
+- **Canonical Reverse Proxy Configuration (`TWILIO_WEBHOOK_BASE_URL` & `TRUSTED_PROXY_HOSTS`):** When running behind Cloudflare, nginx, Render, or ALB TLS termination proxies, `TWILIO_WEBHOOK_BASE_URL` must match Twilio's exact configured webhook base URL and `TRUSTED_PROXY_HOSTS` must be narrowed to proxy IPs so `X-Twilio-Signature` verifies reliably.
+- **Process-Local `LoginThrottle` Fallback:** While `/api/auth/login` uses DB-backed `LoginThrottle` rows across workers, helper calls without a database session fall back to bounded in-memory tracking (`_login_attempts`).
+- **Rate Limiting Beyond Login:** Dedicated brute-force throttling protects `/api/auth/login`; global API edge rate limiting (Cloudflare / nginx / API Gateway) is strongly recommended in internet-facing deployments for heavy AI inference, web crawling, and discovery endpoints.
+
+## 2. Frontend Ecosystem Upstream Advisories (`npm audit --audit-level=high`)
+Running `npm audit --audit-level=high` on the current lockfile identified 8 upstream advisories (5 High, 3 Moderate):
+- **`xlsx` (SheetJS) — High (no upstream npm patch):** Prototype Pollution & ReDoS advisories exist in upstream `xlsx`. Vidur mitigates CSV/XLSX formula injection (`'` prefix neutralization) on export and does not import untrusted `.xlsx` spreadsheets from callers, but migrating export to a clean CSV serializer or maintained spreadsheet library is recommended on the next frontend dependency upgrade cycle.
+- **`react-router` / `react-router-dom` (6.x) — High (major upgrade 7.18.7+ required):** Open-redirect & path-matching advisories; Vidur explicitly mitigates open redirects in `src/pages/Login.tsx` by sanitizing `?redirect=` exclusively to relative `/` paths without `://` or `//`.
+- **`dompurify` (`<=3.4.18`), `source-map-js`, `esbuild` (`vite`), `postcss-selector-parser`:** Flagged by `npm audit`; `dompurify` (transitive from chart/render deps) and `esbuild` (dev server only) should be updated with `npm audit fix` / Vite major upgrade during scheduled maintenance.
+
+## 3. Legacy Dual Entrypoint (`backend/api_server.py` vs. `backend/app/main.py`)
+Both `backend/api_server.py` (voice + CRM unified entrypoint) and `backend/app/main.py` remain supported to preserve local launcher and existing test compatibility; both now apply `validate_production_config()`, hide `/docs` in strict environments, attach `SecurityHeadersMiddleware` & `BodySizeLimitMiddleware`, and disable wildcard CORS. Long-term, consolidating remaining `/api/call/*` voice session routes under `app/api/routes/` would simplify maintenance further.
+
+## 4. Legacy Shared-DB Analytics Date-Window Test Sensitivity
+`tests/test_four_issue_fixes.py::TestFourIssueFixes::test_issue_4_analytics_date_filtering_and_real_data` queries the developer's local SQLite file (`SessionLocal()`) expecting recent (`7d`) seeded leads/calls for a hardcoded UUID (`00000000-0000-0000-0000-000000000001`). When existing rows in local `sales_platform.db` are older than 7 days relative to host clock (`2026-09-25` vs `2026-12-08`), that single legacy assertion fails unless test rows exist within the last 7 days; security regression tests intentionally use isolated temporary databases so results never depend on pre-seeded dev timestamps.

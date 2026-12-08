@@ -8,17 +8,20 @@ GET /api/admin/activity  → View all users' activity audit trail
 GET /api/admin/stats     → High-level activity stats
 """
 
-from typing import List, Optional
+from datetime import datetime, timezone
+from typing import List, Literal, Optional
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Query
-from pydantic import BaseModel
+from fastapi import APIRouter, Depends, HTTPException, Query, status
+from pydantic import BaseModel, EmailStr, Field
 from sqlalchemy.orm import Session
 
 from app.core.security import AuthenticatedUser, require_role
 from app.db.database import get_db
 from app.db.models.profile import Profile
 from app.db.models.activity_log import ActivityLog
+from app.services.activity_log_service import log_activity
+from app.services.auth_service import hash_password, register_user, revoke_user_sessions
 
 router = APIRouter(prefix="/admin", tags=["Administration"])
 
@@ -40,18 +43,19 @@ class UserSummary(BaseModel):
 
 
 class AdminCreateUserRequest(BaseModel):
-    full_name: str
-    email: str
-    password: str
-    role: str = "sales_rep"
+    full_name: str = Field(..., min_length=1, max_length=255)
+    email: EmailStr
+    password: str = Field(..., min_length=8, max_length=72)
+    role: Literal["sales_rep", "admin"] = "sales_rep"
     must_change_password: bool = True
 
 
 class AdminUpdateUserCredentialsRequest(BaseModel):
-    password: Optional[str] = None
-    full_name: Optional[str] = None
-    role: Optional[str] = None
+    password: Optional[str] = Field(None, min_length=8, max_length=72)
+    full_name: Optional[str] = Field(None, min_length=1, max_length=255)
+    role: Optional[Literal["sales_rep", "admin"]] = None
     must_change_password: Optional[bool] = None
+    is_active: Optional[bool] = None
 
 
 class ActivitySummary(BaseModel):
@@ -79,11 +83,20 @@ class AdminStats(BaseModel):
     summary="[Admin] List all platform users",
 )
 def list_users(
+    page: int = Query(1, ge=1),
+    page_size: int = Query(50, ge=1, le=200),
     current_admin: AuthenticatedUser = admin_required,
     db: Session = Depends(get_db),
 ):
-    """Returns a list of all registered users (admin only). Returns 403 for sales_rep tokens."""
-    profiles = db.query(Profile).order_by(Profile.created_at.desc()).all()
+    """Returns a paginated list of platform users (admin only). Returns 403 for sales_rep tokens."""
+    offset = (page - 1) * page_size
+    profiles = (
+        db.query(Profile)
+        .order_by(Profile.created_at.desc())
+        .offset(offset)
+        .limit(page_size)
+        .all()
+    )
     return [
         UserSummary(
             user_id=str(p.id),
@@ -107,14 +120,11 @@ def create_user_by_admin(
     current_admin: AuthenticatedUser = admin_required,
     db: Session = Depends(get_db),
 ):
-    """Admin creates a new user with name, email/id, password, and must_change_password flag."""
-    from app.services.auth_service import register_user
-    from fastapi import HTTPException, status
-
+    """Admin creates a new user with validated role, password, and audit logging."""
     try:
         profile = register_user(
             db=db,
-            email=body.email,
+            email=str(body.email),
             password=body.password,
             full_name=body.full_name,
             role=body.role,
@@ -122,6 +132,17 @@ def create_user_by_admin(
         )
     except ValueError as exc:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc))
+
+    try:
+        log_activity(
+            db,
+            current_admin.id,
+            "admin_user_create",
+            resource=str(profile.id),
+            metadata={"target_role": profile.role},
+        )
+    except Exception:
+        pass
 
     return UserSummary(
         user_id=str(profile.id),
@@ -144,25 +165,49 @@ def update_user_by_admin(
     current_admin: AuthenticatedUser = admin_required,
     db: Session = Depends(get_db),
 ):
-    """Admin updates any user's credentials, password, or resets their password-change requirement."""
-    from app.services.auth_service import hash_password
-    from fastapi import HTTPException, status
-
+    """Admin updates user credentials/role, revoking active sessions on sensitive mutations."""
     profile = db.query(Profile).filter(Profile.id == user_id).first()
     if not profile:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found.")
 
+    should_revoke = False
+    changed_fields = []
     if body.full_name is not None:
         profile.full_name = body.full_name
-    if body.role is not None:
+        changed_fields.append("full_name")
+    if body.role is not None and body.role != profile.role:
         profile.role = body.role
+        should_revoke = True
+        changed_fields.append("role")
     if body.password is not None and body.password.strip():
         profile.hashed_password = hash_password(body.password.strip())
+        profile.password_changed_at = datetime.now(timezone.utc)
+        should_revoke = True
+        changed_fields.append("password")
     if body.must_change_password is not None:
         profile.must_change_password = body.must_change_password
+        changed_fields.append("must_change_password")
+    if body.is_active is not None:
+        profile.is_active = body.is_active
+        if not body.is_active:
+            should_revoke = True
+        changed_fields.append("is_active")
 
     db.commit()
+    if should_revoke:
+        revoke_user_sessions(db, profile, reason="admin_user_update")
     db.refresh(profile)
+
+    try:
+        log_activity(
+            db,
+            current_admin.id,
+            "admin_user_update",
+            resource=str(profile.id),
+            metadata={"changed_fields": changed_fields, "revoked": should_revoke},
+        )
+    except Exception:
+        pass
 
     return UserSummary(
         user_id=str(profile.id),
@@ -183,9 +228,7 @@ def delete_user_by_admin(
     current_admin: AuthenticatedUser = admin_required,
     db: Session = Depends(get_db),
 ):
-    """Admin deletes a user profile."""
-    from fastapi import HTTPException, status
-
+    """Admin deletes a user profile while revoking sessions and preserving WORM audit logs."""
     if str(current_admin.id) == str(user_id):
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Admin cannot delete their own active account.")
 
@@ -193,9 +236,26 @@ def delete_user_by_admin(
     if not profile:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found.")
 
+    target_email = profile.email
+    revoke_user_sessions(db, profile, reason="admin_user_delete")
+    # Preserve ActivityLog history before deleting profile
+    db.query(ActivityLog).filter(ActivityLog.user_id == profile.id).update(
+        {"user_id": None}, synchronize_session=False
+    )
     db.delete(profile)
     db.commit()
-    return {"status": "success", "message": f"User {profile.email} deleted successfully."}
+
+    try:
+        log_activity(
+            db,
+            current_admin.id,
+            "admin_user_delete",
+            resource=str(user_id),
+            metadata={"deleted_user_id": str(user_id)},
+        )
+    except Exception:
+        pass
+    return {"status": "success", "message": f"User {target_email} deleted successfully."}
 
 
 @router.get(
@@ -220,7 +280,7 @@ def list_all_activity(
     return [
         ActivitySummary(
             id=str(log.id),
-            user_id=str(log.user_id),
+            user_id=str(log.user_id) if log.user_id else "deleted-user",
             action_type=log.action_type,
             resource=log.resource,
             timestamp=log.timestamp.isoformat() if log.timestamp else "",
@@ -312,7 +372,7 @@ def get_fraud_anomalies(
 
 class SimulateSpikeRequest(BaseModel):
     business_id: UUID
-    call_count: int = 25
+    call_count: int = Field(25, ge=1, le=200)
 
 
 @router.post("/fraud/simulate-spike", summary="[Admin] Simulate rapid call volume surge to test anomaly detector")

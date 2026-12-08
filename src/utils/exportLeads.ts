@@ -16,6 +16,15 @@ export interface LeadExportRow {
   'Discovery Date': string;
 }
 
+function sanitizeSpreadsheetCell(value: string): string {
+  if (!value) return value;
+  const first = value.charAt(0);
+  if (first === '=' || first === '+' || first === '-' || first === '@' || first === '\t' || first === '\r') {
+    return `'${value}`;
+  }
+  return value;
+}
+
 export function formatLeadForExport(lead: DiscoveredLead): LeadExportRow {
   const name =
     lead.decisionMakerContact?.name ||
@@ -59,18 +68,18 @@ export function formatLeadForExport(lead: DiscoveredLead): LeadExportRow {
   const discoveryDate = lead.source?.discoveredAt || lead.source?.postedAt || 'Today';
 
   return {
-    Name: name,
-    Email: email,
-    Phone: phone,
-    LinkedIn: linkedIn,
-    Company: lead.companyName,
-    Website: website,
-    'Job Title': jobTitle,
-    Industry: industry,
-    'Company Size': companySize,
-    'Post URL': postUrl,
-    Source: source,
-    'Discovery Date': discoveryDate,
+    Name: sanitizeSpreadsheetCell(name),
+    Email: sanitizeSpreadsheetCell(email),
+    Phone: sanitizeSpreadsheetCell(phone),
+    LinkedIn: sanitizeSpreadsheetCell(linkedIn),
+    Company: sanitizeSpreadsheetCell(lead.companyName),
+    Website: sanitizeSpreadsheetCell(website),
+    'Job Title': sanitizeSpreadsheetCell(jobTitle),
+    Industry: sanitizeSpreadsheetCell(industry),
+    'Company Size': sanitizeSpreadsheetCell(companySize),
+    'Post URL': sanitizeSpreadsheetCell(postUrl),
+    Source: sanitizeSpreadsheetCell(source),
+    'Discovery Date': sanitizeSpreadsheetCell(discoveryDate),
   };
 }
 

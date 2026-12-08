@@ -36,12 +36,15 @@ def verify_speaker_attribution(
     text: str = "",
     recent_agent_utterance: Optional[str] = None,
     min_speaker_confidence: float = 0.70,
+    deterministic_channel: bool = False,
 ) -> SpeakerAttributionResult:
     """
     Normalizes speaker labels and determines whether enforcement is safe.
+    - Never fabricates high confidence when speaker_confidence is missing unless
+      deterministic_channel=True is explicitly asserted by a dedicated PSTN single-leg channel.
     - 'prospect' / 'caller' / 'customer' / 'user' -> 'caller'
     - 'agent' / 'ai_agent' / 'assistant' / 'bot' -> 'agent'
-    - Anything else or mixed audio or low confidence -> cannot auto-penalize caller.
+    - Anything else, missing confidence, mixed audio, echo, or low confidence -> cannot auto-penalize caller.
     """
     raw = (raw_speaker or "").strip().lower()
     if raw in ("caller", "prospect", "customer", "user", "lead", "inbound_caller"):
@@ -51,10 +54,12 @@ def verify_speaker_attribution(
     else:
         normalized_speaker = "unknown"
 
-    # Default confidence when channel provides deterministic leg separation (e.g., Twilio Gather or muted-mic turn)
-    conf = float(speaker_confidence) if speaker_confidence is not None else (
-        0.95 if normalized_speaker in ("caller", "agent") else 0.0
-    )
+    if speaker_confidence is not None:
+        conf = float(speaker_confidence)
+    elif deterministic_channel and normalized_speaker in ("caller", "agent"):
+        conf = 0.90
+    else:
+        conf = 0.0
     conf = max(0.0, min(1.0, conf))
 
     if is_mixed_audio or raw in ("mixed", "overlapping", "unknown"):
@@ -101,6 +106,16 @@ def verify_speaker_attribution(
             is_echo=False,
             verified_for_enforcement=False,
             reason="Speaker identity is unknown.",
+        )
+
+    if speaker_confidence is None and not deterministic_channel:
+        return SpeakerAttributionResult(
+            speaker="caller",
+            confidence=0.0,
+            is_mixed_audio=False,
+            is_echo=False,
+            verified_for_enforcement=False,
+            reason="Speaker confidence missing on non-deterministic channel; cannot auto-penalize caller.",
         )
 
     if conf < min_speaker_confidence:

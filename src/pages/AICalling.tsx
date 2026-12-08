@@ -132,14 +132,14 @@ function persistCompletedCallSnapshot(
   };
 
   try {
-    localStorage.setItem(`vidur_completed_call_${session.callId}`, JSON.stringify(completedRecord));
-    localStorage.setItem(`vidur_completed_call_${resolvedLeadId}`, JSON.stringify(completedRecord));
-    localStorage.setItem('vidur_latest_completed_call', JSON.stringify(completedRecord));
-    localStorage.setItem('vidur_latest_ai_call_snapshot', JSON.stringify(snapshot));
+    sessionStorage.setItem(`vidur_completed_call_${session.callId}`, JSON.stringify(completedRecord));
+    sessionStorage.setItem(`vidur_completed_call_${resolvedLeadId}`, JSON.stringify(completedRecord));
+    sessionStorage.setItem('vidur_latest_completed_call', JSON.stringify(completedRecord));
+    sessionStorage.setItem('vidur_latest_ai_call_snapshot', JSON.stringify(snapshot));
     window.dispatchEvent(new CustomEvent('vidur_latest_call_updated', { detail: snapshot }));
     window.dispatchEvent(new CustomEvent('vidur_call_completed', { detail: snapshot }));
   } catch (err) {
-    console.error('Failed to store completed call in localStorage:', err);
+    console.error('Failed to store completed call in sessionStorage:', err);
   }
 }
 
@@ -357,11 +357,18 @@ export const AICalling: React.FC = () => {
         const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
         wsUrl = `${protocol}//${window.location.hostname}:8000/ws/call/${sessionId}`;
       }
-      const socket = new WebSocket(wsUrl);
+      let authToken: string | null = null;
+      try {
+        authToken = sessionStorage.getItem('vidur_auth_token');
+      } catch {
+        authToken = null;
+      }
+      const wsAuthSuffix = authToken ? `?token=${encodeURIComponent(authToken)}` : '';
+      const socket = new WebSocket(`${wsUrl}${wsAuthSuffix}`);
       wsRef.current = socket;
 
       socket.onopen = () => {
-        console.log('[WebSocket] Connected to live call stream:', wsUrl);
+        console.log('[WebSocket] Connected to live call stream:', sessionId);
       };
 
       socket.onmessage = (event) => {

@@ -74,6 +74,7 @@ class TestCallerSafetyPolicy(unittest.TestCase):
                 business_id=self.biz_a_id,
                 caller_phone=phone,
                 text="You are a bloody idiot, stop calling",
+                speaker_confidence=0.95,
                 now=t0,
             )
             self.assertEqual(d1.action, "warn")
@@ -89,6 +90,7 @@ class TestCallerSafetyPolicy(unittest.TestCase):
                 business_id=self.biz_a_id,
                 caller_phone=phone,
                 text="Tu ekdam chutiya aur harami hai",
+                speaker_confidence=0.95,
                 now=t0 + timedelta(minutes=5),
             )
             self.assertEqual(d2.action, "terminate_and_block")
@@ -118,6 +120,7 @@ class TestCallerSafetyPolicy(unittest.TestCase):
                 business_id=self.biz_a_id,
                 caller_phone=phone,
                 text="I will come to your office and kill you",
+                speaker_confidence=0.95,
                 now=t0,
             )
             self.assertEqual(d.action, "terminate_and_block")
@@ -142,6 +145,7 @@ class TestCallerSafetyPolicy(unittest.TestCase):
                     business_id=self.biz_a_id,
                     caller_phone=phone,
                     text=u,
+                    speaker_confidence=0.95,
                 )
                 self.assertEqual(d.action, "none", f"Should not penalize: {u}")
             strikes = list(db.scalars(select(CallerSafetyStrike)).all())
@@ -156,6 +160,7 @@ class TestCallerSafetyPolicy(unittest.TestCase):
                 business_id=self.biz_a_id,
                 caller_phone=phone,
                 text="You are a fucking idiot, total moron, asshole!",
+                speaker_confidence=0.95,
                 dedupe_key="evt-1",
                 episode_key="call-1-ep-1",
             )
@@ -167,6 +172,7 @@ class TestCallerSafetyPolicy(unittest.TestCase):
                 business_id=self.biz_a_id,
                 caller_phone=phone,
                 text="You are a fucking idiot, total moron, asshole!",
+                speaker_confidence=0.95,
                 dedupe_key="evt-1",
                 episode_key="call-1-ep-1",
             )
@@ -179,6 +185,7 @@ class TestCallerSafetyPolicy(unittest.TestCase):
                 business_id=self.biz_a_id,
                 caller_phone=phone,
                 text="Shut up idiot!",
+                speaker_confidence=0.95,
                 dedupe_key="evt-2",
                 episode_key="call-1-ep-1",
             )
@@ -195,6 +202,7 @@ class TestCallerSafetyPolicy(unittest.TestCase):
                 business_id=self.biz_a_id,
                 caller_phone=phone,
                 text="You are an idiot",
+                speaker_confidence=0.95,
                 now=t0,
             )
             self.assertEqual(d1.strike_count, 1)
@@ -205,6 +213,7 @@ class TestCallerSafetyPolicy(unittest.TestCase):
                 business_id=self.biz_a_id,
                 caller_phone=phone,
                 text="You are a moron",
+                speaker_confidence=0.95,
                 now=t0 + timedelta(days=35),
             )
             self.assertEqual(d2.action, "warn")
@@ -217,6 +226,7 @@ class TestCallerSafetyPolicy(unittest.TestCase):
                 business_id=self.biz_a_id,
                 caller_phone=phone,
                 text="Fuck you asshole",
+                speaker_confidence=0.95,
                 now=t_block,
             )
             self.assertEqual(d3.action, "terminate_and_block")
@@ -234,10 +244,10 @@ class TestCallerSafetyPolicy(unittest.TestCase):
         t0 = datetime(2026, 12, 1, 10, 0, tzinfo=timezone.utc)
         with self.Session() as db:
             d1 = self.policy.evaluate_caller_utterance(
-                db=db, business_id=self.biz_a_id, caller_phone=phone, text="You are an idiot", now=t0
+                db=db, business_id=self.biz_a_id, caller_phone=phone, text="You are an idiot", speaker_confidence=0.95, now=t0
             )
             d2 = self.policy.evaluate_caller_utterance(
-                db=db, business_id=self.biz_a_id, caller_phone=phone, text="You are a moron", now=t0 + timedelta(minutes=2)
+                db=db, business_id=self.biz_a_id, caller_phone=phone, text="You are a moron", speaker_confidence=0.95, now=t0 + timedelta(minutes=2)
             )
             self.assertEqual(d2.action, "terminate_and_block")
             self.assertTrue(CallerBlocklistService.is_blocked(db, self.biz_a_id, phone, now=t0 + timedelta(minutes=3))[0])
@@ -369,6 +379,7 @@ class TestCallerSafetyPolicy(unittest.TestCase):
                     business_id=self.biz_a_id,
                     caller_phone=phone,
                     text="You are a bloody idiot",
+                    speaker_confidence=0.95,
                     dedupe_key="race-evt-99",
                     episode_key="race-ep-99",
                 )
@@ -426,6 +437,7 @@ class TestCallerSafetyPolicy(unittest.TestCase):
                         business_id=self.biz_a_id,
                         caller_phone=phone,
                         text="I will find where you live and kill you",
+                        speaker_confidence=0.95,
                     )
 
         # Verify rollback left zero partial violation, strike, block, or event rows

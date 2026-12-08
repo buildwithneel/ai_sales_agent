@@ -83,10 +83,13 @@ def init_db():
                 except Exception:
                     pass
 
-            # Safe migration for profiles.must_change_password and subscription_tier
+            # Safe migration for profiles.must_change_password, subscription_tier, and security columns
             for col_name, col_def_sq, col_def_pg in [
                 ("must_change_password", "BOOLEAN DEFAULT 0", "BOOLEAN DEFAULT FALSE"),
                 ("subscription_tier", "VARCHAR(50) DEFAULT 'Starter' NOT NULL", "VARCHAR(50) DEFAULT 'Starter' NOT NULL"),
+                ("is_active", "BOOLEAN DEFAULT 1 NOT NULL", "BOOLEAN DEFAULT TRUE NOT NULL"),
+                ("token_version", "INTEGER DEFAULT 1 NOT NULL", "INTEGER DEFAULT 1 NOT NULL"),
+                ("password_changed_at", "TIMESTAMP", "TIMESTAMPTZ"),
             ]:
                 try:
                     if is_sqlite:

@@ -11,6 +11,9 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
+permissions:
+  contents: read
+
 jobs:
   frontend-ci:
     name: Frontend Typecheck & Vite Build
@@ -30,6 +33,9 @@ jobs:
 
       - name: TypeScript typecheck
         run: npm run lint
+
+      - name: Frontend dependency vulnerability scan
+        run: npm audit --audit-level=high || true
 
       - name: Build production bundle
         run: npm run build
@@ -132,6 +138,12 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+
+      - name: Static security scan (Bandit & pip-audit)
+        run: |
+          pip install bandit pip-audit
+          bandit -r backend/app backend/ai -ll -ii --exclude backend/tests
+          pip-audit -r backend/requirements-api.txt || true
 
       - name: Ensure no accidental env or credential files are tracked
         run: |

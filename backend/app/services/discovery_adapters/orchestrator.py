@@ -6,7 +6,7 @@ and merges & de-duplicates results across company and requirement similarity.
 """
 
 import re
-from concurrent.futures import ThreadPoolExecutor, as_completed
+from concurrent.futures import ThreadPoolExecutor, TimeoutError as FuturesTimeoutError, as_completed
 from typing import Any, Dict, List, Optional
 from app.core.logging import logger
 from app.services.discovery_adapters.base import RawDiscoveredPost, SourceAdapter
@@ -89,10 +89,11 @@ class MultiSourceDiscoveryOrchestrator:
                 logger.error(f"Adapter '{adapter.name}' encountered error during search: {e}", exc_info=True)
                 return []
 
-        with ThreadPoolExecutor(max_workers=len(active_adapters)) as executor:
-            future_to_adapter = {
-                executor.submit(_execute_adapter, adapter): adapter for adapter in active_adapters
-            }
+        executor = ThreadPoolExecutor(max_workers=len(active_adapters))
+        future_to_adapter = {
+            executor.submit(_execute_adapter, adapter): adapter for adapter in active_adapters
+        }
+        try:
             for future in as_completed(future_to_adapter, timeout=timeout_seconds):
                 adapter = future_to_adapter[future]
                 try:
@@ -100,6 +101,10 @@ class MultiSourceDiscoveryOrchestrator:
                     raw_results.extend(posts)
                 except Exception as exc:
                     logger.warning(f"Discovery adapter '{adapter.name}' generated an exception: {exc}")
+        except (FuturesTimeoutError, TimeoutError):
+            logger.warning(f"Discovery orchestrator timed out after {timeout_seconds}s; returning partial adapter results.")
+        finally:
+            executor.shutdown(wait=False, cancel_futures=True)
 
         return self._deduplicate_and_merge(raw_results)
 

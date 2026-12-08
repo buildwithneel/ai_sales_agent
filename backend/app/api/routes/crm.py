@@ -40,9 +40,13 @@ def get_crm_status(
 def get_oauth_authorize_url(
     crm_type: str = Query("hubspot", description="CRM provider ('hubspot' or 'salesforce')"),
     redirect_uri: Optional[str] = Query(None, description="Custom callback redirect URI"),
+    current_user: AuthenticatedUser = Depends(get_current_user),
 ):
-    """Generates the OAuth2 Authorization Code grant redirect URL."""
-    auth_url = CRMService.get_authorization_url(crm_type=crm_type, redirect_uri=redirect_uri)
+    """Generates the OAuth2 Authorization Code grant redirect URL for an authenticated user."""
+    try:
+        auth_url = CRMService.get_authorization_url(crm_type=crm_type, redirect_uri=redirect_uri)
+    except ValueError as e:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
     return {"authorization_url": auth_url, "crm_type": crm_type}
 
 

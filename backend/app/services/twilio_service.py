@@ -159,6 +159,13 @@ class TwilioService:
 
         return True
 
+    @staticmethod
+    def _mask_phone(phone: Optional[str]) -> str:
+        raw = (phone or "").strip()
+        if len(raw) <= 4:
+            return "***"
+        return f"***{raw[-4:]}"
+
     @classmethod
     def validate_webhook_signature(
         cls,
@@ -167,25 +174,47 @@ class TwilioService:
         signature: Optional[str],
     ) -> bool:
         """
-        Verifies Twilio X-Twilio-Signature using RequestValidator when live
-        Twilio credentials are configured. In local mock/test mode (not live),
-        unsigned webhooks are allowed.
+        Verifies Twilio X-Twilio-Signature using Twilio RequestValidator.
+        Fails closed in production/staging or when REQUIRE_TWILIO_SIGNATURE=true.
+        Only allows unsigned mock webhooks in non-strict dev/test environments when live Twilio is unconfigured.
         """
-        if not cls.is_live_configured():
+        from app.core.config import STRICT_ENVIRONMENTS, get_settings
+
+        settings = get_settings()
+        env = (settings.ENVIRONMENT or "").strip().lower()
+        require_sig = (
+            env in STRICT_ENVIRONMENTS
+            or bool(getattr(settings, "REQUIRE_TWILIO_SIGNATURE", False))
+            or cls.is_live_configured()
+        )
+
+        if not require_sig:
             return True
+
         creds = cls.get_credentials()
         auth_token = creds.get("auth_token")
         if not auth_token or not signature:
             return False
+
         try:
+            from urllib.parse import urlparse
             from twilio.request_validator import RequestValidator
+
             validator = RequestValidator(auth_token)
             clean_params = {str(k): str(v) for k, v in (params or {}).items()}
-            if validator.validate(request_url, clean_params, signature):
-                return True
+            candidates = [request_url]
             if request_url.startswith("http://"):
-                https_url = "https://" + request_url[len("http://"):]
-                return bool(validator.validate(https_url, clean_params, signature))
+                candidates.append("https://" + request_url[len("http://"):])
+
+            configured_base = (getattr(settings, "TWILIO_WEBHOOK_BASE_URL", "") or os.getenv("TWILIO_WEBHOOK_BASE_URL", "")).strip().rstrip("/")
+            if configured_base:
+                parsed = urlparse(request_url)
+                suffix = parsed.path + (f"?{parsed.query}" if parsed.query else "")
+                candidates.insert(0, f"{configured_base}{suffix}")
+
+            for url_cand in candidates:
+                if validator.validate(url_cand, clean_params, signature):
+                    return True
             return False
         except Exception as exc:
             logger.warning(f"[Twilio] Webhook signature validation error: {type(exc).__name__}")
@@ -332,7 +361,7 @@ class TwilioService:
             if client:
                 tw_call = None
                 try:
-                    logger.info(f"[Twilio] Initiating live outbound call to {clean_to_phone} from {clean_caller_id}")
+                    logger.info(f"[Twilio] Initiating live outbound call to {cls._mask_phone(clean_to_phone)}")
                     # Try with AMD if enabled
                     if enable_amd:
                         try:
@@ -623,7 +652,7 @@ class TwilioService:
 
         # Simulated SMS delivery
         mock_sid = f"SM{uuid.uuid4().hex[:32]}"
-        logger.info(f"[Twilio Mock] Dispatched SMS to {clean_to} (SID: {mock_sid}): '{body[:50]}...'")
+        logger.info(f"[Twilio Mock] Dispatched SMS to {cls._mask_phone(clean_to)} (SID: {mock_sid})")
         return {
             "success": True,
             "sid": mock_sid,

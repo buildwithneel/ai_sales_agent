@@ -229,23 +229,38 @@ class EmailService:
     ) -> str:
         """
         Generate an executive, responsive HTML email template for sales pitch delivery.
+        HTML-escapes all caller/lead-supplied strings to prevent HTML/XSS injection.
         """
-        # Convert plain URLs to styled hyperlinks if not already tagged
-        def _linkify_html(text: str) -> str:
-            url_re = re.compile(r'(?<!href=["\'])(https?://[^\s<"\']+)')
-            return url_re.sub(r'<a href="\1" style="color:#2563EB;font-weight:600;text-decoration:underline;" target="_blank">\1</a>', text)
+        import html as _html
 
-        paragraphs = [p.strip() for p in body_text.split("\n\n") if p.strip()]
-        paragraphs_html = "".join([f"<p style='margin:0 0 16px 0;line-height:1.6;'>{_linkify_html(p).replace(chr(10), '<br>')}</p>" for p in paragraphs])
+        safe_recipient_name = _html.escape(str(recipient_name or "Decision Maker"))
+        safe_company_name = _html.escape(str(company_name or ""))
+        safe_subject = _html.escape(str(subject or ""))
+
+        # Escape HTML first, then convert validated http(s) URLs into safe clickable links
+        def _linkify_html(escaped_text: str) -> str:
+            url_re = re.compile(r'(https?://[^\s<>"\']+)')
+            return url_re.sub(
+                r'<a href="\1" style="color:#2563EB;font-weight:600;text-decoration:underline;" target="_blank" rel="noopener noreferrer">\1</a>',
+                escaped_text,
+            )
+
+        paragraphs = [p.strip() for p in (body_text or "").split("\n\n") if p.strip()]
+        paragraphs_html = "".join(
+            [
+                f"<p style='margin:0 0 16px 0;line-height:1.6;'>{_linkify_html(_html.escape(p)).replace(chr(10), '<br>')}</p>"
+                for p in paragraphs
+            ]
+        )
 
         # If a Calendly or booking link is detected, render a high-visibility CTA button
         cta_button_block = ""
-        booking_link_match = re.search(r'(https?://[^\s<"\']*(?:calendly|/api/calendly/b/)[^\s<"\']*)', body_text, re.IGNORECASE)
+        booking_link_match = re.search(r'(https?://[^\s<>"\']*(?:calendly|/api/calendly/b/)[^\s<>"\']*)', body_text or "", re.IGNORECASE)
         if booking_link_match:
-            cta_url = booking_link_match.group(1).rstrip(".,;)")
+            cta_url = _html.escape(booking_link_match.group(1).rstrip(".,;)"), quote=True)
             cta_button_block = f"""
             <div style="margin:28px 0;text-align:center;">
-              <a href="{cta_url}" style="background:linear-gradient(135deg,#2563EB 0%,#1D4ED8 100%);color:#FFFFFF;padding:14px 28px;border-radius:8px;font-weight:600;text-decoration:none;display:inline-block;box-shadow:0 4px 6px -1px rgba(37,99,235,0.25);font-size:15px;letter-spacing:0.2px;" target="_blank">
+              <a href="{cta_url}" style="background:linear-gradient(135deg,#2563EB 0%,#1D4ED8 100%);color:#FFFFFF;padding:14px 28px;border-radius:8px;font-weight:600;text-decoration:none;display:inline-block;box-shadow:0 4px 6px -1px rgba(37,99,235,0.25);font-size:15px;letter-spacing:0.2px;" target="_blank" rel="noopener noreferrer">
                 📅 Pick a Time on Calendly &rarr;
               </a>
             </div>
@@ -253,7 +268,7 @@ class EmailService:
 
         snippet_block = ""
         if pitch_snippet and pitch_snippet.strip():
-            snippet_clean = _linkify_html(pitch_snippet.strip()).replace(chr(10), "<br>")
+            snippet_clean = _linkify_html(_html.escape(pitch_snippet.strip())).replace(chr(10), "<br>")
             snippet_block = f"""
             <div style="margin:20px 0;padding:16px 20px;background-color:#F0F7FF;border-left:4px solid #2563EB;border-radius:6px;font-style:italic;color:#1E3A8A;font-size:14px;line-height:1.5;">
               <strong>Key Commercial Value Prop:</strong><br>
@@ -266,7 +281,7 @@ class EmailService:
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>{subject}</title>
+  <title>{safe_subject}</title>
 </head>
 <body style="margin:0;padding:0;background-color:#F4F6F9;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;color:#1E293B;">
   <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="background-color:#F4F6F9;padding:32px 16px;">
@@ -312,7 +327,7 @@ class EmailService:
           <!-- Footer -->
           <tr>
             <td style="padding:16px 32px;background-color:#F8FAFC;font-size:11px;color:#94A3B8;text-align:center;border-top:1px solid #E2E8F0;">
-              Sent via Vidur AI Sales Intelligence System to {recipient_name} ({company_name}).<br>
+              Sent via Vidur AI Sales Intelligence System to {safe_recipient_name} ({safe_company_name}).<br>
               Enterprise Communication Compliance & Timezone-Aware Dispatch.
             </td>
           </tr>
@@ -350,8 +365,12 @@ class EmailService:
         clean_recipient = (
             recipient_email
             or cls._get_env("DEFAULT_DESTINATION_EMAIL").strip()
-            or "meghrana2007@gmail.com"
+            or ""
         ).strip()
+        # Strip CRLF characters from email headers to prevent SMTP header injection
+        subject = re.sub(r"[\r\n]+", " ", subject or "").strip()
+        if any(c in clean_recipient for c in ("\r", "\n")):
+            clean_recipient = ""
 
         # 1. Validation
         if not cls.is_valid_email(clean_recipient):

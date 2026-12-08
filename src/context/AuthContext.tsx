@@ -76,9 +76,41 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
   }, [user]);
 
-  // Sync service token on initial load (sessionStorage restore)
+  // Sync service token & validate persisted session against backend on initial load
   useEffect(() => {
-    if (token) setServiceToken(token);
+    if (!token) return;
+    setServiceToken(token);
+    let cancelled = false;
+    fetch(`${API_BASE}/api/auth/me`, {
+      headers: { Authorization: `Bearer ${token}` },
+    })
+      .then((res) => {
+        if (res.status === 401 || res.status === 403) {
+          throw new Error('Session expired');
+        }
+        return res.ok ? res.json() : null;
+      })
+      .then((me) => {
+        if (!cancelled && me && me.user_id) {
+          setUser({
+            user_id: me.user_id,
+            email: me.email,
+            role: me.role,
+            full_name: me.full_name ?? null,
+            must_change_password: !!me.must_change_password,
+          });
+        }
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setToken(null);
+          setUser(null);
+          setServiceToken(null);
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -178,6 +210,11 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         throw new Error(errorData.detail ?? 'Failed to update password.');
       }
 
+      const data = await response.json().catch(() => null);
+      if (data?.access_token) {
+        setServiceToken(data.access_token);
+        setToken(data.access_token);
+      }
       setUser((prev) => (prev ? { ...prev, must_change_password: false } : null));
     } finally {
       setLoading(false);
@@ -185,10 +222,20 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   }, [token]);
 
   const logout = useCallback(() => {
+    const activeToken = sessionStorage.getItem(TOKEN_KEY) || token;
+    if (activeToken) {
+      fetch(`${API_BASE}/api/auth/logout`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${activeToken}` },
+        keepalive: true,
+      }).catch(() => {});
+    }
     setToken(null);
     setUser(null);
     setServiceToken(null);
-  }, []);
+    sessionStorage.removeItem(TOKEN_KEY);
+    sessionStorage.removeItem(USER_KEY);
+  }, [token]);
 
   return (
     <AuthContext.Provider value={{ user, token, isAdmin, isAuthenticated, login, register, changePassword, logout, loading }}>

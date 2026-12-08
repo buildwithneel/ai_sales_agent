@@ -4,9 +4,9 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from app.api.api import api_router
-from app.core.config import get_settings
+from app.core.config import STRICT_ENVIRONMENTS, get_settings, validate_production_config
 from app.core.logging import logger
-from app.core.middleware import CorrelationIdMiddleware
+from app.core.middleware import BodySizeLimitMiddleware, CorrelationIdMiddleware, SecurityHeadersMiddleware
 from app.db.database import check_db_connection
 
 settings = get_settings()
@@ -16,6 +16,7 @@ settings = get_settings()
 async def lifespan(app: FastAPI):
     """Application lifespan context for startup and shutdown hooks."""
     logger.info(f"Starting Sales Agent Platform Backend in '{settings.ENVIRONMENT}' environment...")
+    validate_production_config()
     db_ok = check_db_connection()
     if db_ok:
         logger.info("Database connectivity check succeeded.")
@@ -27,6 +28,7 @@ async def lifespan(app: FastAPI):
 
 def create_app() -> FastAPI:
     """FastAPI application factory."""
+    is_strict = (settings.ENVIRONMENT or "").strip().lower() in STRICT_ENVIRONMENTS
     app = FastAPI(
         title="AI Sales Agent Platform API",
         description=(
@@ -34,9 +36,9 @@ def create_app() -> FastAPI:
             "Manages Businesses, Leads, Lead Intelligence storage, and Call logs."
         ),
         version="0.1.0",
-        docs_url="/docs",
-        redoc_url="/redoc",
-        openapi_url="/openapi.json",
+        docs_url=None if is_strict else "/docs",
+        redoc_url=None if is_strict else "/redoc",
+        openapi_url=None if is_strict else "/openapi.json",
         lifespan=lifespan,
     )
 
@@ -44,18 +46,20 @@ def create_app() -> FastAPI:
     origins = settings.CORS_ORIGINS
     if isinstance(origins, str):
         origins = [origins]
+    origins = [o for o in origins if o and o.strip() != "*"]
 
-    app.add_middleware(
-        CORSMiddleware,
+    cors_kwargs = dict(
         allow_origins=origins,
-        allow_origin_regex=r"^https?:\/\/(localhost|127\.0\.0\.1|\[::1\]|0\.0\.0\.0|192\.168\.\d+\.\d+|10\.\d+\.\d+\.\d+|172\.(1[6-9]|2\d|3[01])\.\d+\.\d+)(:\d+)?$|^https:\/\/.*\.vercel\.app$",
         allow_credentials=True,
         allow_methods=["GET", "POST", "PUT", "DELETE", "OPTIONS", "PATCH"],
-        allow_headers=["*"],
-        allow_private_network=True,
+        allow_headers=["Authorization", "Content-Type", "X-Request-ID", "X-Twilio-Signature", "X-Call-Webhook-Signature", "Calendly-Webhook-Signature"],
     )
+    if not is_strict:
+        cors_kwargs["allow_origin_regex"] = r"^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$"
 
-    # Request correlation ID and operational tracing middleware
+    app.add_middleware(CORSMiddleware, **cors_kwargs)
+    app.add_middleware(SecurityHeadersMiddleware)
+    app.add_middleware(BodySizeLimitMiddleware)
     app.add_middleware(CorrelationIdMiddleware)
 
     # Global Exception Handlers

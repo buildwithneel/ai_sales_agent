@@ -1,12 +1,16 @@
 import os
 import re
+import secrets
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
+from urllib.parse import urlencode
 from uuid import UUID, uuid4
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.core.config import get_settings
 from app.db.models.activity_log import ActivityLog
+from app.db.models.business import Business
 from app.db.models.call import Call
 from app.db.models.crm_integration import CRMIntegration
 from app.db.models.lead import Lead
@@ -28,24 +32,32 @@ class CRMService:
     """
 
     DEFAULT_OAUTH_CLIENT_ID = os.getenv("HUBSPOT_CLIENT_ID", "vidur-hubspot-oauth-client")
-    DEFAULT_OAUTH_CLIENT_SECRET = os.getenv("HUBSPOT_CLIENT_SECRET", "vidur-hubspot-secret-key")
+    DEFAULT_OAUTH_CLIENT_SECRET = os.getenv("HUBSPOT_CLIENT_SECRET", "")
     DEFAULT_REDIRECT_URI = os.getenv("HUBSPOT_REDIRECT_URI", "http://localhost:3000/settings/integrations/hubspot/callback")
 
     @staticmethod
     def get_authorization_url(crm_type: str = "hubspot", redirect_uri: Optional[str] = None) -> str:
-        """Returns the OAuth2 authorization URL for the selected CRM provider."""
-        uri = redirect_uri or CRMService.DEFAULT_REDIRECT_URI
+        """Returns the OAuth2 authorization URL for the selected CRM provider with allowlisted redirect_uri and CSRF state."""
+        uri = (redirect_uri or CRMService.DEFAULT_REDIRECT_URI).strip()
+        allowed = get_settings().ALLOWED_OAUTH_REDIRECT_URIS or []
+        if redirect_uri and uri not in allowed:
+            raise ValueError("Invalid or unallowlisted OAuth redirect_uri")
+        state_token = secrets.token_urlsafe(24)
         if crm_type.lower() == "salesforce":
-            return (
-                f"https://login.salesforce.com/services/oauth2/authorize?"
-                f"response_type=code&client_id={CRMService.DEFAULT_OAUTH_CLIENT_ID}&redirect_uri={uri}"
-            )
-        # Default: HubSpot OAuth2
-        return (
-            f"https://app.hubspot.com/oauth/authorize?"
-            f"client_id={CRMService.DEFAULT_OAUTH_CLIENT_ID}&redirect_uri={uri}&"
-            f"scope=crm.objects.contacts.read%20crm.objects.contacts.write%20crm.objects.companies.read"
-        )
+            params = urlencode({
+                "response_type": "code",
+                "client_id": CRMService.DEFAULT_OAUTH_CLIENT_ID,
+                "redirect_uri": uri,
+                "state": state_token,
+            })
+            return f"https://login.salesforce.com/services/oauth2/authorize?{params}"
+        params = urlencode({
+            "client_id": CRMService.DEFAULT_OAUTH_CLIENT_ID,
+            "redirect_uri": uri,
+            "scope": "crm.objects.contacts.read crm.objects.contacts.write crm.objects.companies.read",
+            "state": state_token,
+        })
+        return f"https://app.hubspot.com/oauth/authorize?{params}"
 
     @staticmethod
     def get_or_create_integration(
@@ -336,7 +348,11 @@ class CRMService:
         Company, Contact Name, Email, Phone, Industry, Website, Job Title, Lead Status.
         Logs every operation to audit log and prevents truncation.
         """
-        lead = db.scalars(select(Lead).where(Lead.id == lead_id)).first()
+        lead = db.scalars(
+            select(Lead)
+            .join(Business, Lead.business_id == Business.id)
+            .where(Lead.id == lead_id, Business.owner_id == owner_id)
+        ).first()
         if not lead:
             CRMService._log_sync_event(
                 db, owner_id, "lead_push", crm_type, "FAILURE",
@@ -403,7 +419,12 @@ class CRMService:
         When a call outcome (e.g. 'Interested', 'Qualified') and transcript link are recorded,
         syncs that status directly back to the corresponding CRM record without manual re-entry.
         """
-        call = db.scalars(select(Call).where(Call.id == call_id)).first()
+        call = db.scalars(
+            select(Call)
+            .join(Lead, Call.lead_id == Lead.id)
+            .join(Business, Lead.business_id == Business.id)
+            .where(Call.id == call_id, Business.owner_id == owner_id)
+        ).first()
         if not call:
             CRMService._log_sync_event(
                 db, owner_id, "call_outcome_push", crm_type, "FAILURE",

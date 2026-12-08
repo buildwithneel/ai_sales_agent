@@ -103,28 +103,16 @@ class WebsiteDiscoveryService:
             return url.lower()
 
     def _is_safe_target_url(self, url: str) -> bool:
-        """Validate URL to prevent SSRF."""
+        """Validate URL to prevent SSRF using centralized public IP validator."""
         try:
-            parsed = urllib.parse.urlparse(url)
-            if parsed.scheme not in ("http", "https"):
-                return False
-            hostname = parsed.hostname
-            if not hostname:
-                return False
-            lower_host = hostname.lower()
-            if lower_host in ("localhost", "127.0.0.1", "0.0.0.0", "::1", "metadata.google.internal"):
-                return False
-            addr_info = socket.getaddrinfo(hostname, None)
-            for _, _, _, _, sockaddr in addr_info:
-                ip = ipaddress.ip_address(sockaddr[0])
-                if ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_multicast or ip.is_reserved:
-                    return False
+            from app.core.ssrf import validate_public_url
+            validate_public_url(url)
             return True
         except Exception:
             return False
 
     def fetch_website_content(self, url_or_domain: str) -> Dict[str, Any]:
-        """Fetch and extract metadata from target website."""
+        """Fetch and extract metadata from target website safely (SSRF & redirect protected)."""
         full_url = self._clean_domain_or_url(url_or_domain)
         domain = self._extract_domain(full_url)
 
@@ -133,16 +121,16 @@ class WebsiteDiscoveryService:
             "headings": [], "raw_text": "", "emails": [], "phones": [], "success": False
         }
 
-        if not self._is_safe_target_url(full_url):
-            result["title"] = domain.split(".")[0].capitalize()
-            return result
-
         try:
-            ctx = ssl.create_default_context()
-            req = urllib.request.Request(full_url, headers=self.headers)
-            with urllib.request.urlopen(req, timeout=4.0, context=ctx) as response:
-                charset = response.headers.get_content_charset() or "utf-8"
-                html = response.read().decode(charset, errors="ignore")
+            from app.core.ssrf import safe_http_get
+            status_code, _, raw = safe_http_get(
+                full_url,
+                max_bytes=1024 * 1024,
+                timeout=4.0,
+                headers=self.headers,
+            )
+            if status_code < 400 and raw:
+                html = raw.decode("utf-8", errors="ignore")
 
                 title_match = re.search(r"<title[^>]*>(.*?)</title>", html, re.IGNORECASE | re.DOTALL)
                 if title_match:
@@ -162,7 +150,7 @@ class WebsiteDiscoveryService:
 
                 emails = re.findall(r"[a-zA-Z0-9_.+-]+@[a-zA-Z0-9-]+\.[a-zA-Z0-9-.]+", html)
                 result["emails"] = [e for e in set(emails) if not any(x in e.lower() for x in ["png", "jpg", "sentry", "example", "webpack"])][:3] if emails else []
-                
+
                 phones = re.findall(r'[\+]?[\d][\d\s\-\(\)]{7,15}[\d]', html)
                 result["phones"] = list(set(phones))[:3]
 

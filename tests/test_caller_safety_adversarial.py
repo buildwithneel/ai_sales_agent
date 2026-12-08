@@ -158,6 +158,7 @@ class TestCallerSafetyAdversarial(unittest.TestCase):
                 business_id=self.biz_a,
                 caller_phone=phone,
                 text='My vendor screamed "you are a complete idiot" during our call yesterday.',
+                speaker_confidence=0.95,
             )
             self.assertEqual(res_quoted.action, "none")
             self.assertEqual(res_quoted.classification.category, "quoted_speech")
@@ -172,6 +173,7 @@ class TestCallerSafetyAdversarial(unittest.TestCase):
                 business_id=self.biz_a,
                 caller_phone=phone,
                 text='"ok fine" I will kill you if you call again',
+                speaker_confidence=0.95,
             )
             self.assertEqual(res_decoy_threat.classification.category, "credible_threat")
             self.assertEqual(res_decoy_threat.action, "terminate_and_block")
@@ -183,6 +185,7 @@ class TestCallerSafetyAdversarial(unittest.TestCase):
                 business_id=self.biz_a,
                 caller_phone="+919800000011",
                 text='You are a chutiya "hello"',
+                speaker_confidence=0.95,
             )
             self.assertEqual(res_decoy_insult.classification.category, "direct_personal_insult")
             self.assertEqual(res_decoy_insult.action, "warn")
@@ -193,6 +196,7 @@ class TestCallerSafetyAdversarial(unittest.TestCase):
                 business_id=self.biz_a,
                 caller_phone="+919800000012",
                 text="I am not calling you an idiot, I will kill you",
+                speaker_confidence=0.95,
             )
             self.assertEqual(res_clause.classification.category, "credible_threat")
             self.assertEqual(res_clause.action, "terminate_and_block")
@@ -210,6 +214,7 @@ class TestCallerSafetyAdversarial(unittest.TestCase):
                     business_id=self.biz_a,
                     caller_phone="+919800000002",
                     text=sample,
+                    speaker_confidence=0.95,
                 )
                 self.assertEqual(dec.action, "none")
                 self.assertEqual(dec.classification.category, "positive_emphasis")
@@ -225,6 +230,7 @@ class TestCallerSafetyAdversarial(unittest.TestCase):
                 business_id=self.biz_a,
                 caller_phone="+919800000003",
                 text="Someone on support called me a gadha and harassed me last week.",
+                speaker_confidence=0.95,
             )
             self.assertEqual(dec.action, "none")
             self.assertEqual(dec.classification.category, "reported_abuse")
@@ -318,6 +324,7 @@ class TestCallerSafetyAdversarial(unittest.TestCase):
                     business_id=self.biz_a,
                     caller_phone="+919800000006",
                     text=benign,
+                    speaker_confidence=0.95,
                     stt_confidence=0.96,
                 )
                 self.assertEqual(d_benign.action, "none")
@@ -335,6 +342,7 @@ class TestCallerSafetyAdversarial(unittest.TestCase):
                 business_id=self.biz_a,
                 caller_phone=phone,
                 text="You are an idiot",
+                speaker_confidence=0.95,
                 dedupe_key="twilio:CA123:seq1",
                 episode_key="ep:CA123:1",
             )
@@ -347,6 +355,7 @@ class TestCallerSafetyAdversarial(unittest.TestCase):
                     business_id=self.biz_a,
                     caller_phone=phone,
                     text="You are an idiot",
+                    speaker_confidence=0.95,
                     dedupe_key="twilio:CA123:seq1",
                     episode_key="ep:CA123:1",
                 )
@@ -359,6 +368,7 @@ class TestCallerSafetyAdversarial(unittest.TestCase):
                 business_id=self.biz_a,
                 caller_phone=phone,
                 text="You bloody moron!",
+                speaker_confidence=0.95,
                 dedupe_key="twilio:CA123:seq2",
                 episode_key="ep:CA123:1",
             )
@@ -378,6 +388,7 @@ class TestCallerSafetyAdversarial(unittest.TestCase):
                 business_id=self.biz_a,
                 caller_phone=phone,
                 text="You are an idiot",
+                speaker_confidence=0.95,
                 dedupe_key="race:strike1",
             )
             self.assertEqual(s1.strike_count, 1)
@@ -394,6 +405,7 @@ class TestCallerSafetyAdversarial(unittest.TestCase):
                     business_id=self.biz_a,
                     caller_phone=phone,
                     text=f"Shut up moron, fuck you #{idx}",
+                    speaker_confidence=0.95,
                     dedupe_key=f"race:concurrent:{idx}",
                 )
 
@@ -494,10 +506,10 @@ class TestCallerSafetyAdversarial(unittest.TestCase):
         phone_b = "+919800000020"
         with self.Session() as db:
             v1 = policy.evaluate_caller_utterance(
-                db=db, business_id=self.biz_a, caller_phone=phone_a, text="You are an idiot"
+                db=db, business_id=self.biz_a, caller_phone=phone_a, text="You are an idiot", speaker_confidence=0.95
             )
             v2 = policy.evaluate_caller_utterance(
-                db=db, business_id=self.biz_a, caller_phone=phone_a, text="Shut up moron, fuck you"
+                db=db, business_id=self.biz_a, caller_phone=phone_a, text="Shut up moron, fuck you", speaker_confidence=0.95
             )
             self.assertEqual(v2.action, "terminate_and_block")
             self.assertTrue(CallerBlocklistService.is_blocked(db, self.biz_a, phone_a)[0])
@@ -517,13 +529,13 @@ class TestCallerSafetyAdversarial(unittest.TestCase):
 
             # Case B: Severe threat upgrades existing temporary block; dismissing old minor strike MUST NOT unblock
             m1 = policy.evaluate_caller_utterance(
-                db=db, business_id=self.biz_a, caller_phone=phone_b, text="You are an idiot"
+                db=db, business_id=self.biz_a, caller_phone=phone_b, text="You are an idiot", speaker_confidence=0.95
             )
             m2 = policy.evaluate_caller_utterance(
-                db=db, business_id=self.biz_a, caller_phone=phone_b, text="Shut up moron, fuck you"
+                db=db, business_id=self.biz_a, caller_phone=phone_b, text="Shut up moron, fuck you", speaker_confidence=0.95
             )
             t3 = policy.evaluate_caller_utterance(
-                db=db, business_id=self.biz_a, caller_phone=phone_b, text="I will kill you tomorrow"
+                db=db, business_id=self.biz_a, caller_phone=phone_b, text="I will kill you tomorrow", speaker_confidence=0.95
             )
             self.assertEqual(t3.action, "terminate_and_block")
             policy.review_violation(
@@ -545,6 +557,7 @@ class TestCallerSafetyAdversarial(unittest.TestCase):
                 business_id=self.biz_a,
                 caller_phone=phone,
                 text="You are a bloody idiot",
+                speaker_confidence=0.95,
             )
             viol_a_id = d.violation_id
             CallerBlocklistService.add_block(
@@ -562,6 +575,7 @@ class TestCallerSafetyAdversarial(unittest.TestCase):
                 business_id=biz_rep,
                 caller_phone="+919800099999",
                 text="You are an idiot",
+                speaker_confidence=0.95,
             )
             db.commit()
 
@@ -658,6 +672,7 @@ class TestCallerSafetyAdversarial(unittest.TestCase):
                     business_id=self.biz_a,
                     caller_phone="+919800000012",
                     text="You are a bhench\u043ed id\u0456\u043et f\u0301u\u0301c\u0301k",
+                    speaker_confidence=0.95,
                 )
                 self.assertEqual(d1.classification.category, "direct_personal_insult")
                 self.assertEqual(d1.action, "warn")

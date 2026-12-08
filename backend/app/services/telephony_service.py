@@ -472,6 +472,7 @@ class TelephonyService:
             TwilioService.hangup_call(call.provider_call_id)
 
         if call.status in ("in_progress", "scheduled"):
+            validate_call_transition(call.status, "completed")
             call.status = "completed"
             call.completed_at = datetime.now(timezone.utc)
 
@@ -506,7 +507,9 @@ class TelephonyService:
             raise ValueError(f"Call {call_id} not found.")
 
         lead = db.scalars(select(Lead).where(Lead.id == call.lead_id)).first()
-        target_phone = (lead.contact_phone if lead and lead.contact_phone else None) or os.getenv("DEFAULT_DESTINATION_PHONE", "+918320441189")
+        target_phone = (lead.contact_phone if lead and lead.contact_phone else None) or os.getenv("DEFAULT_DESTINATION_PHONE", "").strip()
+        if not target_phone:
+            raise ValueError("Lead has no destination phone number configured.")
 
         result = TwilioService.send_sms(to_phone=target_phone, body=message)
 
@@ -623,6 +626,7 @@ class TelephonyService:
         call = CallService.get_call(db, call_id, owner_id)
         if not call:
             raise ValueError(f"Call {call_id} not found.")
+        validate_call_transition(call.status, "completed")
 
         drop_text = custom_message or VOICEMAIL_SCRIPTS.get(language, VOICEMAIL_SCRIPTS["en"])
         meta = dict(call.metadata_json or {})
@@ -838,6 +842,7 @@ class TelephonyService:
         call = CallService.get_call(db, call_id, owner_id)
         if not call:
             raise ValueError(f"Call {call_id} not found.")
+        validate_call_transition(call.status, "completed")
 
         transcript = call.transcript or ""
         outcome = (call.outcome or "COMPLETED").lower()

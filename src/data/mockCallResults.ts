@@ -613,9 +613,9 @@ export const mockCallResultsMap: Record<string, CallResultData> = {
 function getSavedCallSession(id: string): any | null {
   if (typeof window === 'undefined') return null;
   try {
-    const raw = localStorage.getItem(`vidur_completed_call_${id}`);
+    const raw = sessionStorage.getItem(`vidur_completed_call_${id}`);
     if (raw) return JSON.parse(raw);
-    const latestRaw = localStorage.getItem('vidur_latest_completed_call');
+    const latestRaw = sessionStorage.getItem('vidur_latest_completed_call');
     if (latestRaw) {
       const parsed = JSON.parse(latestRaw);
       if (

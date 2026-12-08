@@ -4,13 +4,14 @@ FastAPI Server for AI Sales Voice Agent - MVP with Real Voice Interaction
 When user clicks "Start Call", this actually runs the voice agent so they can talk to it
 """
 
-from fastapi import FastAPI, WebSocket, WebSocketDisconnect, HTTPException, BackgroundTasks, Header
+from fastapi import BackgroundTasks, Depends, FastAPI, Header, HTTPException, WebSocket, WebSocketDisconnect, status
 from fastapi.middleware.cors import CORSMiddleware
 from uvicorn.middleware.proxy_headers import ProxyHeadersMiddleware
 from pydantic import BaseModel
-from typing import Optional, List, Dict
+from typing import Optional, List, Dict, Any
 import asyncio
 import json
+import logging
 import sys
 import os
 import time
@@ -23,11 +24,47 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import config
 from pipeline.orchestrator import PipelineOrchestrator
+from app.core.authorization import get_owned_call, get_owned_lead, is_admin, validate_safe_adapter_path
+from app.core.config import STRICT_ENVIRONMENTS, get_settings, validate_production_config
+from app.core.middleware import BodySizeLimitMiddleware, SecurityHeadersMiddleware
+from app.core.security import AuthenticatedUser, authenticate_bearer_token, get_current_user, require_role
+from app.core.session_store import RedisSessionCoordinator, TTLScaledStore
 
 from contextlib import asynccontextmanager
 
-# Active call sessions with their pipelines and threads
-active_sessions: Dict[str, Dict] = {}
+logger = logging.getLogger("sales_platform.api_server")
+_WS_IDLE_TIMEOUT_S = 300.0
+_WS_MAX_MSG_BYTES = 65536
+
+
+def _on_session_evict(session_id: str, session: Dict[str, Any]) -> None:
+    """Release pipeline resources and close tracked WebSocket connection lists on TTL/capacity eviction."""
+    pipeline = session.get("pipeline")
+    if pipeline is not None:
+        try:
+            pipeline._running = False
+            if hasattr(pipeline, "audio") and pipeline.audio:
+                pipeline.audio.stop_recording()
+            if hasattr(pipeline, "unload_all"):
+                pipeline.unload_all()
+        except Exception:
+            pass
+    active_connections.pop(session_id, None)
+
+
+def _assert_session_owner(session: Dict[str, Any], current_user: AuthenticatedUser) -> None:
+    owner_id = session.get("ownerId")
+    if owner_id != str(current_user.id) and not is_admin(current_user):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Access denied to call session")
+
+
+# Active call sessions with their pipelines and threads (TTL + capacity bounded)
+active_sessions: TTLScaledStore[Dict[str, Any]] = TTLScaledStore(
+    max_items=128,
+    ttl_seconds=3600.0,
+    on_evict=_on_session_evict,
+)
+session_coordinator = RedisSessionCoordinator()
 active_connections: Dict[str, List[WebSocket]] = {}
 main_loop: Optional[asyncio.AbstractEventLoop] = None
 
@@ -36,38 +73,33 @@ main_loop: Optional[asyncio.AbstractEventLoop] = None
 async def lifespan(app: FastAPI):
     global main_loop
     main_loop = asyncio.get_running_loop()
+    validate_production_config()
+    app_settings = get_settings()
+    env_lower = (app_settings.ENVIRONMENT or "development").strip().lower()
     try:
         from app.db.database import init_db
         import app.db.database as db_mod
         init_db()
         engine_type = "SQLite" if db_mod.is_sqlite else "PostgreSQL"
-        print(f"Database initialized successfully ({engine_type}).")
-        try:
-            from seed_users import SEED_USERS
-            from app.db.database import SessionLocal
-            from app.services.auth_service import register_user
-            db = SessionLocal()
-            for user in SEED_USERS:
+        logger.info(f"Database initialized successfully ({engine_type}).")
+        if env_lower not in STRICT_ENVIRONMENTS:
+            try:
+                from seed_users import seed_dev_users
+                from app.db.database import SessionLocal
+                db = SessionLocal()
                 try:
-                    register_user(
-                        db=db,
-                        email=user["email"],
-                        password=user["password"],
-                        full_name=user["full_name"],
-                        role=user["role"],
-                    )
-                except Exception:
-                    pass
-            db.close()
-        except Exception as seed_u_err:
-            print(f"User seed notice: {seed_u_err}")
-        try:
-            from seed_discovery_leads import parse_and_seed_discovery_leads
-            parse_and_seed_discovery_leads()
-        except Exception as seed_err:
-            print(f"Discovery lead seed notice: {seed_err}")
+                    seed_dev_users(db)
+                finally:
+                    db.close()
+            except Exception as seed_u_err:
+                logger.warning(f"User seed notice: {type(seed_u_err).__name__}")
+            try:
+                from seed_discovery_leads import parse_and_seed_discovery_leads
+                parse_and_seed_discovery_leads()
+            except Exception as seed_err:
+                logger.warning(f"Discovery lead seed notice: {type(seed_err).__name__}")
     except Exception as e:
-        print(f"Database initialization warning: {e}")
+        logger.warning(f"Database initialization warning: {type(e).__name__}")
 
     # Automated 24-hour Calendly follow-up re-call background worker
     async def _calendly_recall_background_worker():
@@ -84,7 +116,7 @@ async def lifespan(app: FastAPI):
             except asyncio.CancelledError:
                 break
             except Exception as worker_err:
-                print(f"[Calendly Worker Notice] {worker_err}")
+                logger.warning(f"[Calendly Worker Notice] {type(worker_err).__name__}")
 
     worker_task = asyncio.create_task(_calendly_recall_background_worker())
 
@@ -95,50 +127,60 @@ async def lifespan(app: FastAPI):
         await worker_task
     except asyncio.CancelledError:
         pass
+    active_sessions.clear()
 
 
-app = FastAPI(title="AI Sales Voice Agent API", version="1.0.0", lifespan=lifespan)
+_startup_settings = get_settings()
+_is_strict_env = (_startup_settings.ENVIRONMENT or "").strip().lower() in STRICT_ENVIRONMENTS
 
-# Trust X-Forwarded-* headers from cloudflared / localhost.run / nginx proxies.
-# This makes request.base_url and request.url reflect the real public HTTPS URL
-# that Twilio uses, so TwiML webhook URLs are always publicly reachable.
+app = FastAPI(
+    title="AI Sales Voice Agent API",
+    version="1.0.0",
+    docs_url=None if _is_strict_env else "/docs",
+    redoc_url=None if _is_strict_env else "/redoc",
+    openapi_url=None if _is_strict_env else "/openapi.json",
+    lifespan=lifespan,
+)
+
+# Trust X-Forwarded-* headers ONLY from configured trusted proxy hosts.
 try:
-    app.add_middleware(ProxyHeadersMiddleware, trusted_hosts="*")
+    trusted_hosts = _startup_settings.TRUSTED_PROXY_HOSTS or ["127.0.0.1", "::1"]
+    app.add_middleware(ProxyHeadersMiddleware, trusted_hosts=trusted_hosts)
 except Exception:
-    pass  # uvicorn not installed or older version — webhook URL helper handles this directly
+    pass
 
-# Allowed origins for localhost and deployed environments
+# Allowed origins for localhost and deployed environments (never wildcard '*')
 default_origins = [
-    "http://localhost:3000",
-    "http://localhost:5173",
-    "http://127.0.0.1:3000",
-    "http://127.0.0.1:5173",
-    "http://[::1]:3000",
-    "http://[::1]:5173",
+    o for o in (_startup_settings.CORS_ORIGINS or [])
+    if isinstance(o, str) and o.strip() and o.strip() != "*"
 ]
 env_cors = os.getenv("CORS_ORIGINS", "")
 if env_cors:
     if env_cors.strip().startswith("["):
         try:
-            default_origins.extend(json.loads(env_cors))
+            for item in json.loads(env_cors):
+                if isinstance(item, str) and item.strip() and item.strip() != "*" and item.strip() not in default_origins:
+                    default_origins.append(item.strip())
         except Exception:
             pass
     else:
         for o in env_cors.split(","):
             cleaned = o.strip()
-            if cleaned and cleaned not in default_origins:
+            if cleaned and cleaned != "*" and cleaned not in default_origins:
                 default_origins.append(cleaned)
 
-# CORS middleware for frontend (supports local dev ports, private network access, & Vercel)
-app.add_middleware(
-    CORSMiddleware,
+_cors_kwargs = dict(
     allow_origins=default_origins,
-    allow_origin_regex=r"^https?:\/\/(localhost|127\.0\.0\.1|\[::1\]|0\.0\.0\.0|192\.168\.\d+\.\d+|10\.\d+\.\d+\.\d+|172\.(1[6-9]|2\d|3[01])\.\d+\.\d+)(:\d+)?$|^https:\/\/.*\.vercel\.app$",
     allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
-    allow_private_network=True,
+    allow_methods=["GET", "POST", "PUT", "DELETE", "OPTIONS", "PATCH"],
+    allow_headers=["Authorization", "Content-Type", "X-Request-ID", "X-Twilio-Signature", "X-Call-Webhook-Signature", "Calendly-Webhook-Signature"],
 )
+if not _is_strict_env:
+    _cors_kwargs["allow_origin_regex"] = r"^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$"
+
+app.add_middleware(CORSMiddleware, **_cors_kwargs)
+app.add_middleware(SecurityHeadersMiddleware)
+app.add_middleware(BodySizeLimitMiddleware)
 
 # Mount CRM and Database API router from backend.zip
 try:
@@ -229,37 +271,47 @@ class DiscoverLeadsRequest(BaseModel):
 # ─── Website Lead Discovery ────────────────────────────────────────
 @app.post("/api/leads/discover")
 @app.post("/api/discover-leads")
-async def discover_leads_endpoint(req: DiscoverLeadsRequest):
+async def discover_leads_endpoint(
+    req: DiscoverLeadsRequest,
+    current_user: AuthenticatedUser = Depends(get_current_user),
+):
     """
     Autonomous lead discovery from websites, domains, and requirement queries.
     """
     try:
         from ai.services.website_discovery import discovery_service
-        leads = discovery_service.discover_leads(query=req.query or "", limit=req.limit or 6)
+        leads = discovery_service.discover_leads(query=req.query or "", limit=min(25, max(1, req.limit or 6)))
         return {"leads": leads, "count": len(leads), "query": req.query}
     except Exception as e:
-        print(f"[ERROR] Failed to discover leads: {e}")
-        raise HTTPException(status_code=500, detail=f"Failed to discover leads: {str(e)}")
+        logger.error(f"Failed to discover leads: {type(e).__name__}")
+        raise HTTPException(status_code=500, detail="Failed to discover leads")
 
 @app.get("/api/leads/discover")
 @app.get("/api/discover-leads")
-async def discover_leads_get_endpoint(query: Optional[str] = "", limit: Optional[int] = 6):
+async def discover_leads_get_endpoint(
+    query: Optional[str] = "",
+    limit: Optional[int] = 6,
+    current_user: AuthenticatedUser = Depends(get_current_user),
+):
     """
     GET variant for lead discovery.
     """
     try:
         from ai.services.website_discovery import discovery_service
-        leads = discovery_service.discover_leads(query=query or "", limit=limit or 6)
+        leads = discovery_service.discover_leads(query=query or "", limit=min(25, max(1, limit or 6)))
         return {"leads": leads, "count": len(leads), "query": query}
     except Exception as e:
-        print(f"[ERROR] Failed to discover leads: {e}")
-        raise HTTPException(status_code=500, detail=f"Failed to discover leads: {str(e)}")
+        logger.error(f"Failed to discover leads: {type(e).__name__}")
+        raise HTTPException(status_code=500, detail="Failed to discover leads")
 
 # ─── Real Voice Call Management ───────────────────────────────────
 @app.post("/api/call/generate-pitch", response_model=GeneratePitchResponse)
-async def generate_pitch_endpoint(req: GeneratePitchRequest):
+async def generate_pitch_endpoint(
+    req: GeneratePitchRequest,
+    current_user: AuthenticatedUser = Depends(get_current_user),
+):
     """
-    Dynamically generate a personalized opening sales pitch with Ollama LLM
+    Dynamically generate a personalized opening sales pitch with LLM
     tailored to the target company, requirement, and selected conversation language.
     """
     try:
@@ -283,20 +335,23 @@ async def generate_pitch_endpoint(req: GeneratePitchRequest):
         )
         return GeneratePitchResponse(pitch=pitch, language=req.language)
     except Exception as e:
-        print(f"[ERROR] Failed to generate dynamic pitch: {e}")
-        raise HTTPException(status_code=500, detail=f"Failed to generate dynamic pitch: {str(e)}")
+        logger.error(f"Failed to generate dynamic pitch: {type(e).__name__}")
+        raise HTTPException(status_code=500, detail="Failed to generate dynamic pitch")
 
 @app.post("/api/call/send-pitch-email", response_model=SendPitchEmailResponse)
 @app.post("/api/call/pitch-email", response_model=SendPitchEmailResponse)
-async def send_pitch_email_endpoint(req: SendPitchEmailRequest):
+async def send_pitch_email_endpoint(
+    req: SendPitchEmailRequest,
+    current_user: AuthenticatedUser = Depends(get_current_user),
+):
     """
     Send the dynamic AI-generated sales pitch email to the customer.
-    Supports live SMTP dispatch (SSL/STARTTLS), executive HTML rendering,
-    database activity audit logging, and fallback simulation.
     """
     try:
         from app.services.email_service import email_service
-        target_email = req.recipientEmail or os.getenv("DEFAULT_DESTINATION_EMAIL", "meghrana2007@gmail.com")
+        target_email = (req.recipientEmail or os.getenv("DEFAULT_DESTINATION_EMAIL") or "").strip()
+        if not target_email:
+            raise HTTPException(status_code=400, detail="recipientEmail is required")
         res = email_service.send_pitch_email(
             recipient_email=target_email,
             company_name=req.companyName,
@@ -307,8 +362,7 @@ async def send_pitch_email_endpoint(req: SendPitchEmailRequest):
             language=req.language or "en",
             lead_id=req.leadId,
         )
-        
-        # If explicitly marked failed (e.g. invalid email format or strict live requirement)
+
         if not res.success and res.mode == "failed":
             raise HTTPException(status_code=400, detail=res.error or res.message)
 
@@ -324,35 +378,43 @@ async def send_pitch_email_endpoint(req: SendPitchEmailRequest):
     except HTTPException:
         raise
     except Exception as e:
-        print(f"[ERROR] Failed to dispatch email: {e}")
-        raise HTTPException(status_code=500, detail=f"Failed to dispatch email: {str(e)}")
+        logger.error(f"Failed to dispatch email: {type(e).__name__}")
+        raise HTTPException(status_code=500, detail="Failed to dispatch email")
 
 @app.get("/api/call/email-status")
 @app.get("/api/email/status")
-async def email_status_endpoint():
+async def email_status_endpoint(
+    current_user: AuthenticatedUser = Depends(get_current_user),
+):
     """
     Diagnostic endpoint to check SMTP server connection and email configuration status.
     """
     from app.services.email_service import email_service
-    return email_service.test_smtp_connection()
+    res = email_service.test_smtp_connection()
+    if not is_admin(current_user) and isinstance(res, dict):
+        res = {
+            "configured": res.get("configured", False),
+            "status": res.get("status", "unknown"),
+            "message": res.get("message", ""),
+        }
+    return res
 
 @app.post("/api/call/start", response_model=CallStartResponse)
 async def start_call(
     request: CallStartRequest,
     background_tasks: BackgroundTasks,
-    authorization: Optional[str] = Header(None),
+    current_user: AuthenticatedUser = Depends(get_current_user),
 ):
     """
     Start a REAL voice call - launches the AI agent with your microphone.
-    YOU become the customer and can actually talk to the AI agent.
     """
     session_id = str(uuid.uuid4())
-    
+
     try:
         # Resolve business & lead context for Caller Safety & AI Output Guardrails
         safety_business_id = None
         safety_lead_id = None
-        resolved_phone = request.contactPhone or os.getenv("DEFAULT_DESTINATION_PHONE") or "+918320441189"
+        resolved_phone = request.contactPhone or os.getenv("DEFAULT_DESTINATION_PHONE")
         try:
             from app.db.database import SessionLocal
             from app.db.models.business import Business
@@ -366,7 +428,9 @@ async def start_call(
                 lead_obj = None
                 try:
                     lead_uuid = _uuid.UUID(str(request.leadId))
-                    lead_obj = db_safety.scalars(select(Lead).where(Lead.id == lead_uuid)).first()
+                    lead_obj = get_owned_lead(db_safety, lead_uuid, current_user, allow_admin=True)
+                except HTTPException:
+                    raise
                 except Exception:
                     lead_obj = None
 
@@ -375,15 +439,10 @@ async def start_call(
                     safety_business_id = lead_obj.business_id
                     if not request.contactPhone and lead_obj.contact_phone:
                         resolved_phone = lead_obj.contact_phone
-                elif authorization:
-                    from app.core.security import get_current_user
-                    try:
-                        auth_user = await get_current_user(authorization=authorization)
-                        biz = db_safety.scalars(select(Business).where(Business.owner_id == auth_user.id)).first()
-                        if biz:
-                            safety_business_id = biz.id
-                    except Exception:
-                        pass
+                else:
+                    biz = db_safety.scalars(select(Business).where(Business.owner_id == current_user.id)).first()
+                    if biz:
+                        safety_business_id = biz.id
 
                 if safety_business_id and resolved_phone:
                     ensure_outbound_allowed(
@@ -394,10 +453,12 @@ async def start_call(
                     )
             finally:
                 db_safety.close()
+        except HTTPException:
+            raise
         except CallerBlockedError as blocked_err:
             raise HTTPException(status_code=403, detail=str(blocked_err))
         except Exception as safety_init_err:
-            print(f"[Caller Safety Start Notice] {safety_init_err}")
+            logger.warning(f"[Caller Safety Start Notice] {type(safety_init_err).__name__}")
 
         # Prepare company context
         company_info = request.companyInfo or f"{request.companyName} — a business prospect interested in our solutions"
@@ -445,14 +506,15 @@ async def start_call(
         # Create message queue for real-time updates
         message_queue = queue.Queue()
         
-        # Store session
-        active_sessions[session_id] = {
+        # Store session with explicit tenant owner binding
+        session_payload = {
+            "ownerId": str(current_user.id),
             "leadId": request.leadId,
             "companyName": request.companyName,
             "contactName": request.contactName,
             "contactRole": request.contactRole,
-            "contactPhone": request.contactPhone or os.getenv("DEFAULT_DESTINATION_PHONE") or "+918320441189",
-            "contactEmail": request.contactEmail or os.getenv("DEFAULT_DESTINATION_EMAIL") or os.getenv("SMTP_USER") or "meghrana2007@gmail.com",
+            "contactPhone": resolved_phone or "",
+            "contactEmail": request.contactEmail or os.getenv("DEFAULT_DESTINATION_EMAIL") or "",
             "language": request.language,
             "timezone": request.timezone,
             "bypassTimezoneCheck": request.bypassTimezoneCheck,
@@ -465,6 +527,11 @@ async def start_call(
             "message_queue": message_queue,
             "call_thread": None,
         }
+        active_sessions.set(session_id, session_payload)
+        session_coordinator.set_session_state(
+            session_id,
+            {"ownerId": str(current_user.id), "status": "ready", "leadId": str(request.leadId)},
+        )
 
         # Pre-seed the pipeline's conversation memory with the opening pitch
         # so subsequent turns know the agent already introduced itself and delivered its pitch!
@@ -479,8 +546,8 @@ async def start_call(
             if session_ref:
                 session_ref["outcome"] = "human_transfer_requested"
                 lead_id_val = session_ref.get("leadId")
-                phone_val = session_ref.get("contactPhone") or os.getenv("DEFAULT_DESTINATION_PHONE") or "+918320441189"
-                email_val = session_ref.get("contactEmail") or os.getenv("DEFAULT_DESTINATION_EMAIL") or os.getenv("SMTP_USER") or "meghrana2007@gmail.com"
+                phone_val = session_ref.get("contactPhone") or os.getenv("DEFAULT_DESTINATION_PHONE") or ""
+                email_val = session_ref.get("contactEmail") or os.getenv("DEFAULT_DESTINATION_EMAIL") or ""
                 name_val = session_ref.get("contactName") or "Valued Partner"
                 try:
                     from app.db.database import SessionLocal
@@ -538,15 +605,18 @@ async def start_call(
         raise HTTPException(status_code=500, detail=f"Failed to initialize call: {str(e)}")
 
 @app.post("/api/call/{session_id}/launch")
-async def launch_voice_call(session_id: str):
+async def launch_voice_call(
+    session_id: str,
+    current_user: AuthenticatedUser = Depends(get_current_user),
+):
     """
     LAUNCH THE ACTUAL VOICE CALL
     This starts the interactive voice conversation where you talk through your mic
     """
-    if session_id not in active_sessions:
+    session = active_sessions.get(session_id)
+    if session is None:
         raise HTTPException(status_code=404, detail="Session not found")
-    
-    session = active_sessions[session_id]
+    _assert_session_owner(session, current_user)
     
     if session["status"] != "ready":
         raise HTTPException(status_code=400, detail=f"Call already {session['status']}")
@@ -765,10 +835,14 @@ async def launch_voice_call(session_id: str):
         raise HTTPException(status_code=500, detail=f"Failed to launch call: {str(e)}")
 
 @app.get("/api/call/{session_id}/status")
-async def get_call_status(session_id: str):
+async def get_call_status(
+    session_id: str,
+    current_user: AuthenticatedUser = Depends(get_current_user),
+):
     """Get current status of the voice call (supports both mic sessions and PSTN carrier calls)"""
-    if session_id in active_sessions:
-        session = active_sessions[session_id]
+    session = active_sessions.get(session_id)
+    if session is not None:
+        _assert_session_owner(session, current_user)
         if session["status"] == "live" and "start_time" in session:
             duration = int(time.time() - session["start_time"])
         else:
@@ -784,10 +858,12 @@ async def get_call_status(session_id: str):
             "contactName": session["contactName"]
         }
 
-    # Fallback to database for Twilio PSTN carrier calls
+    # Fallback to database for Twilio PSTN carrier calls (strictly tenant-scoped)
     try:
         from app.db.database import SessionLocal
+        from app.db.models.business import Business
         from app.db.models.call import Call
+        from app.db.models.lead import Lead
         from sqlalchemy import select
         import uuid as _uuid
 
@@ -796,11 +872,21 @@ async def get_call_status(session_id: str):
             target_call = None
             try:
                 c_uuid = _uuid.UUID(str(session_id))
-                target_call = db.scalars(select(Call).where(Call.id == c_uuid)).first()
+                target_call = get_owned_call(db, c_uuid, current_user, allow_admin=True)
+            except HTTPException:
+                raise
             except Exception:
                 pass
             if not target_call:
-                target_call = db.scalars(select(Call).where(Call.provider_call_id == str(session_id))).first()
+                stmt = (
+                    select(Call)
+                    .join(Lead, Call.lead_id == Lead.id)
+                    .join(Business, Lead.business_id == Business.id)
+                    .where(Call.provider_call_id == str(session_id))
+                )
+                if not is_admin(current_user):
+                    stmt = stmt.where(Business.owner_id == current_user.id)
+                target_call = db.scalars(stmt).first()
 
             if target_call:
                 t_lines = (target_call.transcript or "").split("\n")
@@ -826,18 +912,23 @@ async def get_call_status(session_id: str):
                 }
         finally:
             db.close()
+    except HTTPException:
+        raise
     except Exception as e:
-        print(f"[Warn] Error checking DB for call status: {e}")
+        logger.warning(f"[Warn] Error checking DB for call status: {type(e).__name__}")
 
     raise HTTPException(status_code=404, detail="Session not found")
 
 @app.post("/api/call/{session_id}/end")
-async def end_call(session_id: str):
+async def end_call(
+    session_id: str,
+    current_user: AuthenticatedUser = Depends(get_current_user),
+):
     """End the voice call and get summary"""
-    if session_id not in active_sessions:
+    session = active_sessions.get(session_id)
+    if session is None:
         raise HTTPException(status_code=404, detail="Session not found")
-    
-    session = active_sessions[session_id]
+    _assert_session_owner(session, current_user)
     
     try:
         # Stop the pipeline if it's running
@@ -860,6 +951,7 @@ async def end_call(session_id: str):
         # Persist completed call to database so CRM and Analytics reflect live DB state
         try:
             from app.db.database import SessionLocal
+            from app.db.models.business import Business
             from app.db.models.lead import Lead
             from app.db.models.call import Call
             from app.db.models.campaign_lead import CampaignLead
@@ -872,12 +964,20 @@ async def end_call(session_id: str):
                 target_lead = None
                 try:
                     parsed_uuid = _uuid.UUID(str(raw_lead_id))
-                    target_lead = db.scalars(select(Lead).where(Lead.id == parsed_uuid)).first()
+                    target_lead = db.scalars(
+                        select(Lead)
+                        .join(Business, Lead.business_id == Business.id)
+                        .where(Lead.id == parsed_uuid, Business.owner_id == current_user.id)
+                    ).first()
                 except Exception:
                     pass
 
                 if not target_lead and session.get("companyName"):
-                    target_lead = db.scalars(select(Lead).where(Lead.company_name == session.get("companyName"))).first()
+                    target_lead = db.scalars(
+                        select(Lead)
+                        .join(Business, Lead.business_id == Business.id)
+                        .where(Lead.company_name == session.get("companyName"), Business.owner_id == current_user.id)
+                    ).first()
 
                 if target_lead:
                     interest_level = (summary or {}).get("lead_info", {}).get("interest_level", "Medium")
@@ -930,19 +1030,20 @@ class CallLanguageRequest(BaseModel):
 
 
 @app.post("/api/call/{session_id}/language")
-@app.post("/api/telephony/calls/{session_id}/language")
-async def update_call_session_language(session_id: str, req: CallLanguageRequest):
+async def update_call_session_language(
+    session_id: str,
+    req: CallLanguageRequest,
+    current_user: AuthenticatedUser = Depends(get_current_user),
+):
     """
     Dynamically update the active response language of an ongoing voice call session.
-    Supports both local browser voice sessions and Twilio PSTN carrier calls.
-    Updates the running pipeline, AI memory, DB record if present, and notifies WebSocket clients.
     """
     lang = req.language.strip().lower()
     updated = False
 
-    # 1. Update active browser voice session
-    if session_id in active_sessions:
-        session = active_sessions[session_id]
+    session = active_sessions.get(session_id)
+    if session is not None:
+        _assert_session_owner(session, current_user)
         session["language"] = lang
         pipeline = session.get("pipeline")
         if pipeline:
@@ -952,12 +1053,12 @@ async def update_call_session_language(session_id: str, req: CallLanguageRequest
             if hasattr(pipeline, "ai") and pipeline.ai:
                 pipeline.ai._prev_language = lang
         updated = True
-        print(f"[Language Switch] Live session {session_id} switched to language: {lang}")
 
-    # 2. Update database Call record (for Twilio PSTN calls)
     try:
         from app.db.database import SessionLocal
+        from app.db.models.business import Business
         from app.db.models.call import Call
+        from app.db.models.lead import Lead
         from sqlalchemy import select
         import uuid as _uuid
 
@@ -966,23 +1067,33 @@ async def update_call_session_language(session_id: str, req: CallLanguageRequest
             target_call = None
             try:
                 c_uuid = _uuid.UUID(str(session_id))
-                target_call = db.scalars(select(Call).where(Call.id == c_uuid)).first()
+                target_call = get_owned_call(db, c_uuid, current_user, allow_admin=True)
+            except HTTPException:
+                raise
             except Exception:
                 pass
             if not target_call:
-                target_call = db.scalars(select(Call).where(Call.provider_call_id == str(session_id))).first()
+                stmt = (
+                    select(Call)
+                    .join(Lead, Call.lead_id == Lead.id)
+                    .join(Business, Lead.business_id == Business.id)
+                    .where(Call.provider_call_id == str(session_id))
+                )
+                if not is_admin(current_user):
+                    stmt = stmt.where(Business.owner_id == current_user.id)
+                target_call = db.scalars(stmt).first()
 
             if target_call:
                 target_call.language = lang
                 db.commit()
                 updated = True
-                print(f"[Language Switch] DB Call {target_call.id} updated language to: {lang}")
         finally:
             db.close()
+    except HTTPException:
+        raise
     except Exception as db_err:
-        print(f"[Warn] Error updating DB for call language: {db_err}")
+        logger.warning(f"[Warn] Error updating DB for call language: {type(db_err).__name__}")
 
-    # 3. Broadcast language change to connected WebSocket clients
     if session_id in active_connections:
         for ws in list(active_connections[session_id]):
             try:
@@ -1002,36 +1113,31 @@ async def update_call_session_language(session_id: str, req: CallLanguageRequest
 
 
 @app.delete("/api/call/{session_id}")
-async def delete_session(session_id: str):
+async def delete_session(
+    session_id: str,
+    current_user: AuthenticatedUser = Depends(get_current_user),
+):
     """Delete a call session and cleanup"""
-    if session_id not in active_sessions:
+    session = active_sessions.get(session_id)
+    if session is None:
         raise HTTPException(status_code=404, detail="Session not found")
-    
-    session = active_sessions[session_id]
-    
-    # Make sure call is stopped
-    if session["status"] == "live":
-        pipeline = session["pipeline"]
-        pipeline._running = False
-        pipeline.audio.stop_recording()
-    
-    # Unload models to free GPU memory
-    if "pipeline" in session:
-        try:
-            session["pipeline"].unload_all()
-        except:
-            pass
-    
-    del active_sessions[session_id]
-    
+    _assert_session_owner(session, current_user)
+
+    active_sessions.delete(session_id)
+    session_coordinator.delete_session_state(session_id)
     return {"message": "Session deleted", "sessionId": session_id}
 
 # ─── Session Management ────────────────────────────────────────────
 @app.get("/api/sessions")
-async def list_sessions():
-    """List all active sessions"""
+async def list_sessions(
+    current_user: AuthenticatedUser = Depends(get_current_user),
+):
+    """List active sessions owned by current user (or all for admin)"""
     sessions = []
+    admin_flag = is_admin(current_user)
     for session_id, session in active_sessions.items():
+        if not admin_flag and session.get("ownerId") != str(current_user.id):
+            continue
         sessions.append({
             "sessionId": session_id,
             "leadId": session["leadId"],
@@ -1044,7 +1150,9 @@ async def list_sessions():
     return {"sessions": sessions, "count": len(sessions)}
 
 @app.get("/api/config")
-async def get_config():
+async def get_config(
+    current_user: AuthenticatedUser = Depends(get_current_user),
+):
     """Get current configuration"""
     llm_provider = getattr(config, "LLM_PROVIDER", "groq")
     stt_provider = getattr(config, "STT_PROVIDER", "groq")
@@ -1077,31 +1185,77 @@ async def get_config():
 @app.websocket("/ws/call/{session_id}")
 async def websocket_call_endpoint(websocket: WebSocket, session_id: str):
     """
-    WebSocket endpoint for live real-time transcript streaming.
-    Instantly pushes customer STT text and AI agent speech turns.
+    Authenticated WebSocket endpoint for live real-time transcript streaming.
+    Requires Bearer JWT (header or `?token=`) and verifies ownership of the session or Call.
     """
+    token = websocket.query_params.get("token")
+    if not token:
+        auth_header = websocket.headers.get("authorization") or ""
+        if auth_header.lower().startswith("bearer "):
+            token = auth_header[7:].strip()
+
+    try:
+        from app.db.database import SessionLocal
+        db_ws = SessionLocal()
+        try:
+            current_user = await authenticate_bearer_token(token, db_ws)
+        finally:
+            db_ws.close()
+    except HTTPException:
+        await websocket.close(code=1008, reason="Unauthorized WebSocket")
+        return
+
+    sess = active_sessions.get(session_id)
+    if sess is not None:
+        if sess.get("ownerId") != str(current_user.id) and not is_admin(current_user):
+            await websocket.close(code=1008, reason="Forbidden call session")
+            return
+    else:
+        # Check DB call ownership for PSTN calls
+        from app.db.database import SessionLocal
+        db_ws_call = SessionLocal()
+        try:
+            authorized_call = False
+            try:
+                c_uuid = uuid.UUID(str(session_id))
+                get_owned_call(db_ws_call, c_uuid, current_user, allow_admin=True)
+                authorized_call = True
+            except Exception:
+                pass
+            if not authorized_call:
+                await websocket.close(code=1008, reason="Session not found or unauthorized")
+                return
+        finally:
+            db_ws_call.close()
+
     await websocket.accept()
     if session_id not in active_connections:
         active_connections[session_id] = []
     active_connections[session_id].append(websocket)
 
-    # Immediately push current call state and full transcript history
-    if session_id in active_sessions:
-        sess = active_sessions[session_id]
-        await websocket.send_json({
-            "type": "init",
-            "sessionId": session_id,
-            "status": sess.get("status", "ready"),
-            "duration": sess.get("duration", 0),
-            "transcript": sess.get("transcript", [])
-        })
-
     try:
+        if sess is not None:
+            await websocket.send_json({
+                "type": "init",
+                "sessionId": session_id,
+                "status": sess.get("status", "ready"),
+                "duration": sess.get("duration", 0),
+                "transcript": sess.get("transcript", [])
+            })
+
         while True:
-            # Keepalive / handle optional incoming client commands
-            data = await websocket.receive_text()
+            try:
+                data = await asyncio.wait_for(websocket.receive_text(), timeout=_WS_IDLE_TIMEOUT_S)
+            except asyncio.TimeoutError:
+                await websocket.close(code=1000, reason="WebSocket idle timeout")
+                break
+
             if not data:
                 continue
+            if len(data.encode("utf-8")) > _WS_MAX_MSG_BYTES:
+                await websocket.close(code=1009, reason="WebSocket message too large")
+                break
+
             try:
                 msg = json.loads(data)
                 if isinstance(msg, dict):
@@ -1109,10 +1263,10 @@ async def websocket_call_endpoint(websocket: WebSocket, session_id: str):
                     if action == "set_language":
                         new_lang = (msg.get("language") or "").strip().lower()
                         if new_lang:
-                            if session_id in active_sessions:
-                                sess = active_sessions[session_id]
-                                sess["language"] = new_lang
-                                pipe = sess.get("pipeline")
+                            live_sess = active_sessions.get(session_id)
+                            if live_sess is not None:
+                                live_sess["language"] = new_lang
+                                pipe = live_sess.get("pipeline")
                                 if pipe:
                                     pipe.language = new_lang
                                     if hasattr(pipe, "set_language"):
@@ -1125,18 +1279,23 @@ async def websocket_call_endpoint(websocket: WebSocket, session_id: str):
                                 "language": new_lang
                             })
                     elif action in ("hangup", "cut_call"):
-                        if session_id in active_sessions:
-                            sess = active_sessions[session_id]
-                            sess["status"] = "completed"
-                            if "pipeline" in sess and sess["pipeline"]:
-                                sess["pipeline"]._running = False
-                                if hasattr(sess["pipeline"], "audio"):
-                                    sess["pipeline"].audio.stop_recording()
+                        live_sess = active_sessions.get(session_id)
+                        if live_sess is not None:
+                            live_sess["status"] = "completed"
+                            if "pipeline" in live_sess and live_sess["pipeline"]:
+                                live_sess["pipeline"]._running = False
+                                if hasattr(live_sess["pipeline"], "audio"):
+                                    live_sess["pipeline"].audio.stop_recording()
             except Exception:
                 pass
     except WebSocketDisconnect:
-        if session_id in active_connections and websocket in active_connections[session_id]:
-            active_connections[session_id].remove(websocket)
+        pass
+    finally:
+        conns = active_connections.get(session_id)
+        if conns and websocket in conns:
+            conns.remove(websocket)
+        if conns is not None and not conns:
+            active_connections.pop(session_id, None)
 
 
 class IntelligenceAnalyzeRequest(BaseModel):
@@ -1148,7 +1307,10 @@ class IntelligenceAnalyzeRequest(BaseModel):
 
 
 @app.post("/api/intelligence/analyze")
-async def analyze_lead_intelligence(req: IntelligenceAnalyzeRequest):
+async def analyze_lead_intelligence(
+    req: IntelligenceAnalyzeRequest,
+    current_user: AuthenticatedUser = Depends(get_current_user),
+):
     """
     Execute AI Intelligence Services (Why Now, Buying Signals, Next Best Action, Lead Scoring)
     using the configured AI provider (Groq Cloud by default) with deterministic fallback.
@@ -1259,7 +1421,9 @@ class ModelEvaluationRequest(BaseModel):
 
 
 @app.get("/api/fine-tuning/adapters")
-async def list_fine_tuned_adapters():
+async def list_fine_tuned_adapters(
+    current_user: AuthenticatedUser = Depends(require_role("admin")),
+):
     """List registered Groq LoRA adapters and canonical base model info."""
     from ai.fine_tuning.adapters import AdapterManager
     from ai.fine_tuning.schemas import get_canonical_base_model
@@ -1273,7 +1437,10 @@ async def list_fine_tuned_adapters():
 
 
 @app.post("/api/fine-tuning/train")
-async def train_groq_lora_adapter(req: FineTuningTrainRequest):
+async def train_groq_lora_adapter(
+    req: FineTuningTrainRequest,
+    current_user: AuthenticatedUser = Depends(require_role("admin")),
+):
     """Run LoRA fine-tuning, domain distillation, and BYOA ZIP packaging via Groq API."""
     from ai.fine_tuning.config import get_default_training_config
     from ai.fine_tuning.schemas import TrainingExample
@@ -1305,7 +1472,10 @@ async def train_groq_lora_adapter(req: FineTuningTrainRequest):
 
 
 @app.post("/api/evaluation/run")
-async def run_groq_model_evaluation(req: ModelEvaluationRequest):
+async def run_groq_model_evaluation(
+    req: ModelEvaluationRequest,
+    current_user: AuthenticatedUser = Depends(require_role("admin")),
+):
     """Evaluate Groq canonical model (and optional LoRA adapter) against AI-12 golden benchmark."""
     from ai.fine_tuning.adapters import AdapterManager
     from evaluation.config import EvaluationConfig
@@ -1324,12 +1494,14 @@ async def run_groq_model_evaluation(req: ModelEvaluationRequest):
     base_runner = EvaluationRunner(use_groq=not req.useMockProvider)
     base_results = await base_runner.run_all(cases)
 
-    resolved_adapter_path = req.adapterPath
-    if req.adapterId and not resolved_adapter_path:
+    resolved_adapter_path = None
+    if req.adapterPath:
+        resolved_adapter_path = str(validate_safe_adapter_path(req.adapterPath))
+    elif req.adapterId:
         meta = AdapterManager().get_adapter(req.adapterId)
         if not meta:
             raise HTTPException(status_code=404, detail=f"Adapter '{req.adapterId}' not found.")
-        resolved_adapter_path = meta.adapter_path
+        resolved_adapter_path = str(validate_safe_adapter_path(meta.adapter_path))
 
     adapter_results = None
     if resolved_adapter_path:

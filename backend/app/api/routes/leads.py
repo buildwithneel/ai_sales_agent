@@ -58,7 +58,21 @@ async def import_leads_csv(
     and deterministic deduplication, returning a detailed created/skipped/failed breakdown.
     """
     try:
-        file_bytes = await file.read()
+        max_upload_bytes = 5 * 1024 * 1024  # 5 MB CSV cap
+        chunks = []
+        total = 0
+        while True:
+            chunk = await file.read(65536)
+            if not chunk:
+                break
+            total += len(chunk)
+            if total > max_upload_bytes:
+                raise HTTPException(
+                    status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+                    detail="CSV file exceeds maximum 5MB size limit.",
+                )
+            chunks.append(chunk)
+        file_bytes = b"".join(chunks)
         filename = file.filename or "import.csv"
         return LeadService.import_leads_csv(
             db=db,
@@ -258,24 +272,32 @@ def export_leads_csv(
         "Updated At",
     ])
     
+    def _csv_safe(val: object) -> object:
+        """Neutralize CSV/spreadsheet formula injection characters on string cells."""
+        if not isinstance(val, str) or not val:
+            return val
+        if val[0] in ("=", "+", "-", "@", "\t", "\r"):
+            return "'" + val
+        return val
+
     # Write data rows
     for lead in items:
         writer.writerow([
             str(lead.id),
-            lead.company_name or "",
-            lead.contact_name or "",
-            lead.contact_email or "",
-            lead.contact_phone or "",
-            lead.job_title or "",
-            lead.industry or "",
-            lead.location or "",
-            lead.company_size or "",
-            lead.website or "",
-            lead.linkedin_profile or "",
-            lead.status or "",
+            _csv_safe(lead.company_name or ""),
+            _csv_safe(lead.contact_name or ""),
+            _csv_safe(lead.contact_email or ""),
+            _csv_safe(lead.contact_phone or ""),
+            _csv_safe(lead.job_title or ""),
+            _csv_safe(lead.industry or ""),
+            _csv_safe(lead.location or ""),
+            _csv_safe(lead.company_size or ""),
+            _csv_safe(lead.website or ""),
+            _csv_safe(lead.linkedin_url or ""),
+            _csv_safe(lead.status or ""),
             lead.intent_score if lead.intent_score is not None else "",
-            lead.source or "",
-            lead.requirement or "",
+            _csv_safe(lead.source or ""),
+            _csv_safe(lead.requirement or ""),
             lead.created_at.isoformat() if lead.created_at else "",
             lead.updated_at.isoformat() if lead.updated_at else "",
         ])

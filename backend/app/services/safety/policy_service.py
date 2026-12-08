@@ -314,6 +314,7 @@ class CallerSafetyPolicyService:
         dedupe_key: Optional[str] = None,
         episode_key: Optional[str] = None,
         now: Optional[datetime] = None,
+        deterministic_channel: bool = False,
     ) -> PolicyDecision:
         """
         Evaluates a finalized caller transcript segment and applies strike/warning/termination policy.
@@ -351,6 +352,7 @@ class CallerSafetyPolicyService:
                 dedupe_key=dedupe_key,
                 episode_key=episode_key,
                 now=now,
+                deterministic_channel=deterministic_channel,
             )
 
     def _evaluate_caller_utterance_locked(
@@ -372,6 +374,7 @@ class CallerSafetyPolicyService:
         dedupe_key: Optional[str] = None,
         episode_key: Optional[str] = None,
         now: Optional[datetime] = None,
+        deterministic_channel: bool = False,
     ) -> PolicyDecision:
         """
         Internal locked implementation of caller utterance evaluation.
@@ -405,6 +408,7 @@ class CallerSafetyPolicyService:
             is_mixed_audio=is_mixed_audio,
             text=text,
             recent_agent_utterance=recent_agent_utterance,
+            deterministic_channel=deterministic_channel,
         )
         if not spk_attr.verified_for_enforcement:
             return PolicyDecision(

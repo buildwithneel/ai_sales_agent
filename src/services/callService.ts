@@ -12,10 +12,18 @@ function getApiBaseUrl(): string {
 
 function getStoredAuthToken(): string | null {
   try {
-    return sessionStorage.getItem('vidur_auth_token') || localStorage.getItem('token');
+    return sessionStorage.getItem('vidur_auth_token');
   } catch {
     return null;
   }
+}
+
+function getAuthHeaders(includeJson = true): Record<string, string> {
+  const headers: Record<string, string> = {};
+  if (includeJson) headers['Content-Type'] = 'application/json';
+  const token = getStoredAuthToken();
+  if (token) headers['Authorization'] = `Bearer ${token}`;
+  return headers;
 }
 
 const API_BASE_URL = getApiBaseUrl();
@@ -162,7 +170,9 @@ class CallService {
    * Get backend configuration
    */
   async getConfig() {
-    const response = await fetch(`${this.baseUrl}/api/config`);
+    const response = await fetch(`${this.baseUrl}/api/config`, {
+      headers: getAuthHeaders(false),
+    });
     if (!response.ok) {
       throw new Error('Failed to fetch config');
     }
@@ -176,9 +186,7 @@ class CallService {
     try {
       const response = await fetch(`${this.baseUrl}/api/call/generate-pitch`, {
         method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-        },
+        headers: getAuthHeaders(true),
         body: JSON.stringify(request),
       });
 
@@ -222,9 +230,7 @@ class CallService {
     try {
       const response = await fetch(`${this.baseUrl}/api/call/send-pitch-email`, {
         method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-        },
+        headers: getAuthHeaders(true),
         body: JSON.stringify(request),
       });
 
@@ -270,7 +276,9 @@ class CallService {
     from_email?: string;
   }> {
     try {
-      const response = await fetch(`${this.baseUrl}/api/call/email-status`);
+      const response = await fetch(`${this.baseUrl}/api/call/email-status`, {
+        headers: getAuthHeaders(false),
+      });
       if (response.ok) {
         return response.json();
       }
@@ -320,6 +328,7 @@ class CallService {
   }> {
     const response = await fetch(`${this.baseUrl}/api/call/${sessionId}/launch`, {
       method: 'POST',
+      headers: getAuthHeaders(false),
     });
 
     if (!response.ok) {
@@ -334,7 +343,9 @@ class CallService {
    * Get current call status
    */
   async getCallStatus(sessionId: string): Promise<CallStatusResponse> {
-    const response = await fetch(`${this.baseUrl}/api/call/${sessionId}/status`);
+    const response = await fetch(`${this.baseUrl}/api/call/${sessionId}/status`, {
+      headers: getAuthHeaders(false),
+    });
 
     if (!response.ok) {
       const error = await response.json();
@@ -352,9 +363,7 @@ class CallService {
       `${this.baseUrl}/api/call/${request.sessionId}/message`,
       {
         method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-        },
+        headers: getAuthHeaders(true),
         body: JSON.stringify(request),
       }
     );
@@ -373,6 +382,7 @@ class CallService {
   async endCall(sessionId: string): Promise<CallEndResponse> {
     const response = await fetch(`${this.baseUrl}/api/call/${sessionId}/end`, {
       method: 'POST',
+      headers: getAuthHeaders(false),
     });
 
     if (!response.ok) {
@@ -389,9 +399,7 @@ class CallService {
   async setCallLanguage(sessionId: string, language: string): Promise<{ status: string; language: string }> {
     const response = await fetch(`${this.baseUrl}/api/call/${sessionId}/language`, {
       method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-      },
+      headers: getAuthHeaders(true),
       body: JSON.stringify({ language }),
     });
 
@@ -409,6 +417,7 @@ class CallService {
   async deleteSession(sessionId: string): Promise<void> {
     const response = await fetch(`${this.baseUrl}/api/call/${sessionId}`, {
       method: 'DELETE',
+      headers: getAuthHeaders(false),
     });
 
     if (!response.ok) {
@@ -432,7 +441,9 @@ class CallService {
     }>;
     count: number;
   }> {
-    const response = await fetch(`${this.baseUrl}/api/sessions`);
+    const response = await fetch(`${this.baseUrl}/api/sessions`, {
+      headers: getAuthHeaders(false),
+    });
 
     if (!response.ok) {
       throw new Error('Failed to list sessions');
@@ -446,7 +457,9 @@ class CallService {
    */
   createWebSocket(sessionId: string): WebSocket {
     const wsUrl = this.baseUrl.replace('http', 'ws');
-    return new WebSocket(`${wsUrl}/ws/call/${sessionId}`);
+    const token = getStoredAuthToken();
+    const qs = token ? `?token=${encodeURIComponent(token)}` : '';
+    return new WebSocket(`${wsUrl}/ws/call/${sessionId}${qs}`);
   }
 
   /**

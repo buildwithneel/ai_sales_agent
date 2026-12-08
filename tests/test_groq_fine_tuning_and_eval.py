@@ -308,9 +308,11 @@ class TestGroqFineTuningAndEvaluation(unittest.TestCase):
                 self.assertIsInstance(ad_runner.provider, GroqAdapterProvider)
 
     def test_fastapi_fine_tuning_and_evaluation_endpoints(self):
-        """FastAPI endpoints /api/fine-tuning/adapters, /train, and /api/evaluation/run work end-to-end."""
+        """FastAPI endpoints /api/fine-tuning/adapters, /train, and /api/evaluation/run require admin and work end-to-end."""
+        from uuid import uuid4
         from fastapi.testclient import TestClient
         import api_server
+        from app.core.security import AuthenticatedUser, get_current_user
 
         split = _make_sample_split()
         payload_examples = [ex.model_dump() for ex in (split.train + split.val)]
@@ -318,6 +320,13 @@ class TestGroqFineTuningAndEvaluation(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmpdir:
             cwd = os.getcwd()
             os.chdir(tmpdir)
+            admin_user = AuthenticatedUser(
+                id=uuid4(),
+                email="admin-eval@example.com",
+                role="admin",
+                full_name="Admin Evaluator",
+            )
+            api_server.app.dependency_overrides[get_current_user] = lambda: admin_user
             try:
                 client = TestClient(api_server.app)
 
@@ -356,6 +365,7 @@ class TestGroqFineTuningAndEvaluation(unittest.TestCase):
                 self.assertEqual(eval_json["status"], "success")
                 self.assertEqual(eval_json["report"]["model_name"], config.GROQ_MODEL)
             finally:
+                api_server.app.dependency_overrides.pop(get_current_user, None)
                 os.chdir(cwd)
 
 

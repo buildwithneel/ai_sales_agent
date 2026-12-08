@@ -1,8 +1,11 @@
+import hashlib
+import hmac
 import math
 from typing import Optional
 from uuid import UUID
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from sqlalchemy.orm import Session
+from app.core.config import STRICT_ENVIRONMENTS, get_settings
 from app.core.security import AuthenticatedUser, get_current_user
 from app.db.database import get_db
 from app.schemas.call import CallCreate, CallResponse, CallUpdate
@@ -217,15 +220,40 @@ def update_call(
     status_code=status.HTTP_200_OK,
     summary="Voice provider telephony webhook endpoint",
 )
-def call_webhook(
+async def call_webhook(
     call_id: str,
-    payload: CallWebhookPayload,
+    request: Request,
     db: Session = Depends(get_db),
 ):
     """
     Receives voice provider telemetry events (e.g. call.started, call.completed).
-    Enforces webhook idempotency and state transition validation.
+    Enforces webhook authentication, idempotency, and state transition validation.
     """
+    settings = get_settings()
+    secret = (getattr(settings, "CALL_WEBHOOK_SECRET", "") or "").strip()
+    env = (settings.ENVIRONMENT or "").strip().lower()
+    raw_body = await request.body()
+
+    if secret or env in STRICT_ENVIRONMENTS:
+        if not secret:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Webhook signature verification secret not configured.",
+            )
+        sig_header = (request.headers.get("X-Call-Webhook-Signature") or "").strip()
+        expected_sig = hmac.new(secret.encode("utf-8"), raw_body, hashlib.sha256).hexdigest()
+        provided_hex = sig_header.removeprefix("sha256=").strip()
+        if not provided_hex or not hmac.compare_digest(provided_hex, expected_sig):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Invalid call webhook signature.",
+            )
+
+    try:
+        payload = CallWebhookPayload.model_validate_json(raw_body)
+    except Exception as e:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=f"Invalid webhook payload: {e}")
+
     try:
         call_uuid = UUID(call_id)
     except (ValueError, AttributeError):

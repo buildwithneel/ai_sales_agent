@@ -73,8 +73,8 @@ PUBLIC_REQUIREMENT_CATALOG = [
         "company_name": "Acme Logistics Solutions",
         "contact_name": "David Reynolds",
         "job_title": "VP of Transportation & Logistics",
-        "business_email": "meghrana2007@gmail.com",
-        "contact_phone": "+918320441189",
+        "business_email": "david.reynolds@acmelogistics.example.com",
+        "contact_phone": "+1 (555) 010-2020",
         "linkedin_profile": "https://www.linkedin.com/in/david-reynolds-logistics",
         "website": "https://acmelogistics.example.com",
         "industry": "Logistics",
@@ -174,37 +174,47 @@ class DiscoveryService:
                 sources=target_sources
             )
 
-        # Determine business ID for persistence
+        # Determine business ID for persistence (never cross-tenant leak or create admin profile)
         business = None
         if owner_id:
             business = db.scalars(select(Business).where(Business.owner_id == owner_id)).first()
-        if not business:
-            business = db.scalars(select(Business)).first()
-
-        if not business:
-            profile = db.scalars(select(Profile)).first()
-            if not profile:
-                profile = Profile(
-                    id=uuid5(NAMESPACE_DNS, "default-discovery-user"),
-                    email="admin@sales-platform.internal",
-                    full_name="Platform Admin",
-                    role="admin"
+            if not business:
+                business = Business(
+                    owner_id=owner_id,
+                    name="Workspace Discovery Leads",
+                    industry="IT Services",
+                    description="Workspace business context for discovered leads",
+                    contact_email="workspace@sales-platform.example",
                 )
-                db.add(profile)
+                db.add(business)
                 db.commit()
-                db.refresh(profile)
+                db.refresh(business)
+        else:
+            business = db.scalars(select(Business)).first()
+            if not business:
+                profile = db.scalars(select(Profile)).first()
+                if not profile:
+                    profile = Profile(
+                        id=uuid5(NAMESPACE_DNS, "default-discovery-user"),
+                        email="discovery-bot@sales-platform.internal",
+                        full_name="Discovery Workspace",
+                        role="sales_rep",
+                    )
+                    db.add(profile)
+                    db.commit()
+                    db.refresh(profile)
 
-            business = Business(
-                id=uuid5(NAMESPACE_DNS, "default-discovery-business"),
-                owner_id=profile.id,
-                name="Default Discovery Business",
-                industry="IT Services",
-                description="Auto-generated business context for public discovery persistence",
-                contact_email="admin@sales-platform.internal"
-            )
-            db.add(business)
-            db.commit()
-            db.refresh(business)
+                business = Business(
+                    id=uuid5(NAMESPACE_DNS, "default-discovery-business"),
+                    owner_id=profile.id,
+                    name="Default Discovery Business",
+                    industry="IT Services",
+                    description="Auto-generated business context for public discovery persistence",
+                    contact_email="discovery-bot@sales-platform.internal",
+                )
+                db.add(business)
+                db.commit()
+                db.refresh(business)
 
         business_id = business.id
 

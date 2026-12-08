@@ -13,6 +13,7 @@ from app.db.models.segment import Segment
 from app.db.models.crm_integration import CRMIntegration
 from app.db.models.compliance import ProductComplianceReview
 from app.db.models.calendly_tracking import CalendlyTracking
+from app.db.models.security import RevokedToken, RefreshSession, LoginThrottle
 from app.db.models.caller_safety import (
     CallerSafetySetting,
     CallerViolation,
@@ -37,6 +38,9 @@ __all__ = [
     "CRMIntegration",
     "ProductComplianceReview",
     "CalendlyTracking",
+    "RevokedToken",
+    "RefreshSession",
+    "LoginThrottle",
     "CallerSafetySetting",
     "CallerViolation",
     "CallerSafetyStrike",

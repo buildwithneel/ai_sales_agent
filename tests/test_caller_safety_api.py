@@ -55,12 +55,14 @@ class TestCallerSafetyAPI(unittest.TestCase):
                 business_id=self.biz_a,
                 caller_phone="+919800011111",
                 text="You are a bloody idiot",
+                speaker_confidence=0.95,
             )
             d2 = policy.evaluate_caller_utterance(
                 db=db,
                 business_id=self.biz_a,
                 caller_phone="+919800011111",
                 text="Shut up moron, fuck you",
+                speaker_confidence=0.95,
             )
             self.violation_a1_id = d1.violation_id
             self.violation_a2_id = d2.violation_id
@@ -273,6 +275,7 @@ class TestCallerSafetyAPI(unittest.TestCase):
                 business_id=biz_rep,
                 caller_phone="+919899990000",
                 text="You are a bloody idiot",
+                speaker_confidence=0.95,
             )
             rep_viol_id = rep_viol.violation_id
 

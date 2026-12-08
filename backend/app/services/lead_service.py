@@ -264,15 +264,13 @@ class LeadService:
         Shared lead ingestion engine used identically by CSV Import and CRM (HubSpot/Salesforce) Import.
         Enforces validation, deterministic deduplication, and optional per-record merge/skip resolution.
         """
-        # Validate business existence and ownership with resilient fallback
+        # Validate business existence and strict tenant ownership (never silently fall back on unowned business_id)
         business = db.scalars(
             select(Business).where(
                 Business.id == business_id,
                 Business.owner_id == owner_id,
             )
         ).first()
-        if not business:
-            business = db.scalars(select(Business).where(Business.owner_id == owner_id)).first()
         if not business:
             raise ValueError(f"Business with ID '{business_id}' does not exist or access denied.")
         business_id = business.id

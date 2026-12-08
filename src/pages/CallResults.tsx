@@ -81,7 +81,16 @@ export const CallResults: React.FC = () => {
     // Also synchronize live call from backend if activeCallId is 'latest' or starts with 'call-snap'
     if (activeCallId === 'latest' || activeCallId.startsWith('call-snap') || activeCallId.includes('razorpay')) {
       const apiBase = ((import.meta.env.VITE_API_URL as string) || 'http://localhost:8000').replace(/\/+$/, '');
-      fetch(`${apiBase}/api/calls/latest`)
+      const storedToken = (() => {
+        try {
+          return sessionStorage.getItem('vidur_auth_token');
+        } catch {
+          return null;
+        }
+      })();
+      fetch(`${apiBase}/api/calls/latest`, {
+        headers: storedToken ? { Authorization: `Bearer ${storedToken}` } : {},
+      })
         .then((res) => (res.ok ? res.json() : null))
         .then((json) => {
           if (json?.call && (json.call.companyName || json.call.transcript?.length)) {

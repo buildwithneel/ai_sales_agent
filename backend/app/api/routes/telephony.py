@@ -7,28 +7,35 @@ Bridges Twilio PSTN carrier trunking directly to YOUR OWN internal AI infrastruc
 - PSTN: Twilio is strictly the carrier pipe (dialer, media streaming & audio delivery)
 """
 
-import os
-import json
-import uuid
+import asyncio
 import base64
 import hashlib
+import hmac
+import json
 import logging
+import os
+import threading
+import uuid
+from datetime import datetime, timezone
 from typing import Any, Dict, Optional, Tuple, Union
 from uuid import UUID
-from datetime import datetime, timezone
 
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, WebSocket, WebSocketDisconnect, status
 from pydantic import BaseModel, Field
-from fastapi import APIRouter, Depends, HTTPException, Request, Response, WebSocket, WebSocketDisconnect, status, Query
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from app.core.config import STRICT_ENVIRONMENTS, get_settings
 from app.core.security import AuthenticatedUser, get_current_user
-from app.db.database import get_db
+from app.core.session_store import TTLScaledStore
+from app.db.database import SessionLocal, get_db
+from app.db.models.business import Business
 from app.db.models.call import Call
+from app.db.models.call_webhook_event import CallWebhookEvent
 from app.db.models.lead import Lead
 from app.schemas.call import CallResponse
-from app.services.telephony_service import TelephonyService
-from app.services.twilio_service import TwilioService
+from app.services.call_lifecycle import TERMINAL_STATES, validate_call_transition
 from app.services.call_service import CallService
 from app.services.calendly_service import CalendlyService
 from app.services.safety import (
@@ -38,18 +45,66 @@ from app.services.safety import (
     parse_call_transcript_context,
 )
 from app.services.telephony_audio import (
-    synthesize_speech_to_wav,
     get_audio_bytes,
     store_audio_bytes,
+    synthesize_speech_to_wav,
 )
-from app.services.twilio_service import VOICEMAIL_SCRIPTS
+from app.services.telephony_service import TelephonyService
+from app.services.twilio_service import VOICEMAIL_SCRIPTS, TwilioService
 from ai.brain import AIBrain
 
 logger = logging.getLogger("sales_platform.telephony_api")
 router = APIRouter(prefix="/telephony", tags=["Telephony"])
 
-# Active brain instances per call session for conversational memory
-_CALL_BRAINS: Dict[str, AIBrain] = {}
+# TTL-bounded brain instances per call session (prevents unbounded RAM leaks & cross-call leaks)
+_CALL_BRAINS: TTLScaledStore[AIBrain] = TTLScaledStore(max_items=256, ttl_seconds=1800.0)
+_ACTIVE_TWILIO_STREAMS_LOCK = threading.Lock()
+_ACTIVE_TWILIO_STREAMS: set[str] = set()
+_MAX_STREAM_MSG_BYTES = 65536
+_STREAM_IDLE_TIMEOUT_S = 60.0
+_MAX_CONCURRENT_STREAMS = 64
+
+
+def create_stream_token(call_id: str) -> str:
+    """Create a short HMAC token binding a Twilio Media Stream WebSocket to a call_id."""
+    secret = get_settings().SECRET_KEY
+    return hmac.new(secret.encode("utf-8"), f"twilio-stream:{call_id}".encode("utf-8"), hashlib.sha256).hexdigest()
+
+
+def _verify_twilio_request(request: Request, form_data: Dict[str, Any]) -> None:
+    tw_sig = request.headers.get("X-Twilio-Signature") or request.headers.get("x-twilio-signature")
+    if not TwilioService.validate_webhook_signature(str(request.url), dict(form_data), tw_sig):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Invalid Twilio webhook signature")
+
+
+def _record_twilio_webhook_event(
+    db: Session,
+    call: Optional[Call],
+    event_id: str,
+    event_type: str,
+    metadata: Optional[Dict[str, Any]] = None,
+) -> bool:
+    """
+    Record a Twilio webhook event in CallWebhookEvent for replay/idempotency protection.
+    Returns True if this is a new event, False if already processed.
+    """
+    if not call or not event_id:
+        return True
+    try:
+        with db.begin_nested():
+            db.add(
+                CallWebhookEvent(
+                    call_id=call.id,
+                    provider="twilio",
+                    event_id=event_id[:255],
+                    event_type=event_type[:100],
+                    payload_metadata=metadata or {},
+                )
+            )
+            db.flush()
+        return True
+    except IntegrityError:
+        return False
 
 
 def is_human_transfer_requested(text: str) -> bool:
@@ -58,11 +113,16 @@ def is_human_transfer_requested(text: str) -> bool:
     return _detect_transfer(text)
 
 
-def get_or_create_brain(call: Optional[Call], language: str = "en") -> AIBrain:
-    """Instantiates or retrieves conversational memory brain for a call session."""
-    call_id_str = str(call.id) if call else "default"
-    if call_id_str in _CALL_BRAINS:
-        return _CALL_BRAINS[call_id_str]
+def get_or_create_brain(
+    call: Optional[Call],
+    language: str = "en",
+    session_key: Optional[str] = None,
+) -> AIBrain:
+    """Instantiates or retrieves conversational memory brain for a call session (never shared across calls)."""
+    call_id_str = str(call.id) if call else (session_key or f"ephemeral-{uuid.uuid4().hex}")
+    existing = _CALL_BRAINS.get(call_id_str)
+    if existing is not None:
+        return existing
 
     company_name = "your company"
     company_info = "Leading enterprise technology provider"
@@ -89,9 +149,9 @@ def get_or_create_brain(call: Optional[Call], language: str = "en") -> AIBrain:
     try:
         brain.warm_up()
     except Exception as e:
-        logger.warning(f"[Telephony Brain] Brain warm-up notice: {e}")
+        logger.warning(f"[Telephony Brain] Brain warm-up notice: {type(e).__name__}")
 
-    _CALL_BRAINS[call_id_str] = brain
+    _CALL_BRAINS.set(call_id_str, brain)
     return brain
 
 
@@ -212,11 +272,6 @@ def dial_outbound(
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
 
 
-class SendSmsRequest(BaseModel):
-    call_id: Optional[str] = None
-    message: str
-
-
 class CallLanguageUpdateRequest(BaseModel):
     language: str
 
@@ -225,30 +280,38 @@ class CallLanguageUpdateRequest(BaseModel):
 def update_call_language(
     call_id: str,
     request: CallLanguageUpdateRequest,
+    current_user: AuthenticatedUser = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
     """
-    Dynamically switches the active spoken language for an ongoing Twilio PSTN call.
-    Subsequent conversation turns and STT speech gather will instantly adapt to this language.
+    Dynamically switches the active spoken language for an ongoing Twilio PSTN call owned by the user.
     """
     call = None
     try:
         call_uuid = uuid.UUID(str(call_id))
-        call = db.scalars(select(Call).where(Call.id == call_uuid)).first()
+        call = CallService.get_call(db, call_uuid, owner_id=current_user.id)
     except Exception:
-        call = db.scalars(select(Call).where(Call.provider_call_id == str(call_id))).first()
+        call = db.scalars(
+            select(Call)
+            .join(Lead, Call.lead_id == Lead.id)
+            .join(Business, Lead.business_id == Business.id)
+            .where(Call.provider_call_id == str(call_id), Business.owner_id == current_user.id)
+        ).first()
 
-    clean_lang = request.language.lower()
-    if call:
-        call.language = clean_lang
-        meta = dict(call.metadata_json or {})
-        meta["language"] = clean_lang
-        call.metadata_json = meta
-        db.commit()
-        logger.info(f"[Telephony] Switched active call {call.id} language to {clean_lang}")
-        return {"status": "success", "call_id": str(call.id), "language": clean_lang}
+    if not call:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Call not found.")
 
-    return {"status": "success", "call_id": str(call_id), "language": clean_lang}
+    clean_lang = request.language.strip().lower()
+    if clean_lang not in ("en", "hi", "mr", "gu"):
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Unsupported language code.")
+
+    call.language = clean_lang
+    meta = dict(call.metadata_json or {})
+    meta["language"] = clean_lang
+    call.metadata_json = meta
+    db.commit()
+    logger.info(f"[Telephony] Switched active call {call.id} language to {clean_lang}")
+    return {"status": "success", "call_id": str(call.id), "language": clean_lang}
 
 
 @router.post("/calls/{call_id}/hangup", response_model=CallResponse, summary="Terminate active call session")
@@ -345,27 +408,12 @@ async def twilio_voice_webhook(
         except Exception:
             pass
 
-    if TwilioService.is_live_configured():
-        tw_sig = request.headers.get("X-Twilio-Signature") or request.headers.get("x-twilio-signature")
-        if not TwilioService.validate_webhook_signature(str(request.url), dict(form_data), tw_sig):
-            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Invalid Twilio webhook signature")
+    _verify_twilio_request(request, dict(form_data))
 
     call_sid = form_data.get("CallSid")
     answered_by = form_data.get("AnsweredBy", "")
 
-    # Resolve base_url: prioritize the incoming host header that Twilio reached us on
-    host_header = request.headers.get("host", "").strip()
-    if host_header and "localhost" not in host_header and "127.0.0.1" not in host_header and "testserver" not in host_header:
-        base_url = f"https://{host_header}"
-        try:
-            tunnel_txt = os.path.abspath(os.path.join(os.path.dirname(__file__), "../../../../logs/tunnel_url.txt"))
-            os.makedirs(os.path.dirname(tunnel_txt), exist_ok=True)
-            with open(tunnel_txt, "w") as f:
-                f.write(base_url)
-        except Exception:
-            pass
-    else:
-        base_url = TwilioService.get_public_base_url(fallback_url=str(request.base_url))
+    base_url = TwilioService.get_public_base_url(fallback_url=str(request.base_url))
 
     # Look up call session in database
     call = None
@@ -378,6 +426,15 @@ async def twilio_voice_webhook(
     if not call and call_sid:
         call = db.scalars(select(Call).where(Call.provider_call_id == call_sid)).first()
 
+    # Validate CallSid ownership when both call and call_sid are present
+    if call and call_sid and call.provider_call_id and call.provider_call_id != call_sid:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="CallSid mismatch.")
+
+    # Reject reopening already-terminated calls
+    if call and call.status in TERMINAL_STATES:
+        twiml = TwilioService.generate_audio_response_twiml(audio_url="", hangup=True, language=lang)
+        return Response(content=twiml, media_type="application/xml")
+
     # 1. Answering Machine Detection (AMD) Handling
     if answered_by and any(m in answered_by.lower() for m in ["machine", "voicemail"]):
         logger.info(f"[Twilio AMD] Machine detected on call {call_id} ('{answered_by}'). Synthesizing voicemail drop.")
@@ -386,14 +443,17 @@ async def twilio_voice_webhook(
         audio_url = f"{base_url}/api/telephony/audio/{audio_id}.wav"
 
         if call:
+            validate_call_transition(call.status, "completed")
             meta = dict(call.metadata_json or {})
             meta["voicemail_dropped"] = True
             meta["carrier_answered_by"] = answered_by
             call.metadata_json = meta
             call.outcome = "voicemail left"
             call.status = "completed"
+            call.completed_at = datetime.now(timezone.utc)
             call.transcript = f"[Answering Machine Tone]\n[Agent Voicemail Drop]: {voicemail_text}"
             db.commit()
+            _CALL_BRAINS.delete(str(call.id))
 
         twiml = TwilioService.generate_audio_voicemail_twiml(audio_url=audio_url)
         return Response(content=twiml, media_type="application/xml")
@@ -403,11 +463,12 @@ async def twilio_voice_webhook(
     cached_audio_id = meta.get("opening_audio_id")
     opening_pitch = meta.get("opening_pitch")
 
+    brain_session_key = f"twilio-sid:{call_sid}" if call_sid else None
     if cached_audio_id and get_audio_bytes(cached_audio_id):
         audio_id = cached_audio_id
         logger.info(f"[Twilio Voice] Instant dispatch: Serving pre-synthesized audio ({audio_id}) for call {call_id}")
         if opening_pitch:
-            brain = get_or_create_brain(call, language=lang)
+            brain = get_or_create_brain(call, language=lang, session_key=brain_session_key)
             if not any(t.role == "agent" for t in brain.memory.turns):
                 brain.memory.add_turn("agent", opening_pitch, lang)
             brain._prev_language = lang
@@ -420,7 +481,7 @@ async def twilio_voice_webhook(
             prospect_name = call.lead.contact_name or prospect_name
             requirement = call.lead.requirement or ""
 
-        brain = get_or_create_brain(call, language=lang)
+        brain = get_or_create_brain(call, language=lang, session_key=brain_session_key)
         if not opening_pitch:
             opening_pitch = brain.generate_dynamic_opening_pitch(
                 prospect_name=prospect_name,
@@ -457,7 +518,9 @@ async def twilio_voice_webhook(
     gather_url = f"{base_url}/api/telephony/twilio/gather?call_id={call.id if call else ''}&lang={lang}"
 
     if call:
-        call.status = "in_progress"
+        if call.status == "scheduled":
+            validate_call_transition(call.status, "in_progress")
+            call.status = "in_progress"
         if opening_pitch and not call.transcript:
             call.transcript = f"[Agent]: {opening_pitch}"
         if answered_by:
@@ -499,20 +562,12 @@ async def twilio_gather_webhook(
     except Exception:
         pass
 
-    if TwilioService.is_live_configured():
-        tw_sig = request.headers.get("X-Twilio-Signature") or request.headers.get("x-twilio-signature")
-        if not TwilioService.validate_webhook_signature(str(request.url), dict(form_data), tw_sig):
-            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Invalid Twilio webhook signature")
+    _verify_twilio_request(request, dict(form_data))
 
     speech_result = (form_data.get("SpeechResult") or "").strip()
     call_sid = form_data.get("CallSid")
 
-    # Resolve base_url: prioritize the incoming host header that Twilio reached us on
-    host_header = request.headers.get("host", "").strip()
-    if host_header and "localhost" not in host_header and "127.0.0.1" not in host_header:
-        base_url = f"https://{host_header}"
-    else:
-        base_url = TwilioService.get_public_base_url(fallback_url=str(request.base_url))
+    base_url = TwilioService.get_public_base_url(fallback_url=str(request.base_url))
 
     call = None
     if call_id:
@@ -620,10 +675,16 @@ async def twilio_gather_webhook(
         raw_speaker = str(form_data.get("Speaker") or "caller").strip()
         spk_conf_raw = form_data.get("SpeakerConfidence")
         try:
-            spk_conf = float(spk_conf_raw) if spk_conf_raw is not None else 0.95
+            spk_conf = float(spk_conf_raw) if spk_conf_raw is not None else None
         except (TypeError, ValueError):
             spk_conf = 0.0
         is_mixed_audio = str(form_data.get("IsMixedAudio") or "").strip().lower() in ("true", "1", "yes")
+        # Twilio <Gather> captures exclusively the remote PSTN leg unless overridden as unknown/mixed/agent
+        is_deterministic_gather = (
+            raw_speaker.lower() in ("caller", "prospect", "customer", "user", "lead", "inbound_caller")
+            and not is_mixed_audio
+            and spk_conf is None
+        )
 
         ctx_turns = parse_call_transcript_context(call.transcript if call else None, limit=3)
         recent_agent = next((t["text"] for t in reversed(ctx_turns) if t["speaker"] == "agent"), None)
@@ -646,6 +707,7 @@ async def twilio_gather_webhook(
                 language_hint=current_lang,
                 context_window=ctx_turns,
                 dedupe_key=dedupe_key,
+                deterministic_channel=is_deterministic_gather,
             )
 
             if safety_decision.action == "terminate_and_block":
@@ -750,7 +812,7 @@ async def twilio_gather_webhook(
                 logger.error(f"[Twilio Gather] Error dispatching Calendly SMS: {ex}")
     else:
         # Feed user speech into YOUR internal LLM (AIBrain)
-        brain = get_or_create_brain(call, language=current_lang)
+        brain = get_or_create_brain(call, language=current_lang, session_key=(f"twilio-sid:{call_sid}" if call_sid else None))
         meta = call.metadata_json or {} if call else {}
         pitch = meta.get("opening_pitch")
         if pitch and not any(t.role == "agent" for t in brain.memory.turns):
@@ -824,8 +886,11 @@ async def twilio_gather_webhook(
         if outcome:
             call.outcome = outcome
         if should_hangup:
-            call.status = "completed"
-            call.completed_at = datetime.now(timezone.utc)
+            if call.status not in TERMINAL_STATES:
+                validate_call_transition(call.status, "completed")
+                call.status = "completed"
+                call.completed_at = datetime.now(timezone.utc)
+            _CALL_BRAINS.delete(str(call.id))
         db.commit()
 
     # 8. Return TwiML with <Play> pointing to your synthesized audio and dynamic language
@@ -843,31 +908,114 @@ async def twilio_gather_webhook(
 # 笏笏笏笏笏笏笏笏笏笏笏笏笏笏笏笏笏笏笏笏笏笏笏笏笏笏笏笏笏笏笏笏笏笏笏笏笏笏笏笏笏笏笏笏笏笏笏笏笏笏笏笏笏笏笏笏笏笏笏笏笏笏笏笏笏笏笏笏笏笏笏笏笏笏笏笏笏笏
 
 @router.websocket("/twilio/stream/{call_id}")
-async def twilio_media_stream_websocket(websocket: WebSocket, call_id: str):
+async def twilio_media_stream_websocket(
+    websocket: WebSocket,
+    call_id: str,
+    token: Optional[str] = Query(None),
+    db: Session = Depends(get_db),
+):
     """
     Twilio Media Stream bidirectional WebSocket endpoint.
-    Twilio streams raw mulaw 8000Hz audio from the prospect's telephone in real time.
-    Your internal VAD, STT (Faster-Whisper / Sarvam Saaras), LLM (AIBrain),
-    and TTS (Sarvam Bulbul v4 / Edge-TTS) run the entire conversation.
+    Requires a signed stream token (or valid Twilio signature), binds to a legitimate active call,
+    rejects duplicate streams, enforces connection/payload/idle limits, and cleans up safely.
     """
+    # 1. Authenticate stream handshake before accepting payload traffic
+    expected_token = create_stream_token(call_id)
+    token_ok = bool(token and hmac.compare_digest(token, expected_token))
+    if not token_ok:
+        tw_sig = websocket.headers.get("X-Twilio-Signature") or websocket.headers.get("x-twilio-signature")
+        token_ok = bool(
+            tw_sig and TwilioService.validate_webhook_signature(str(websocket.url), {}, tw_sig)
+        )
+    if not token_ok:
+        await websocket.close(code=1008, reason="Unauthorized media stream")
+        return
+
+    # 2. Bind to a legitimate active Call record
+    try:
+        call_uuid = UUID(call_id)
+    except (ValueError, TypeError):
+        await websocket.close(code=1008, reason="Invalid call ID")
+        return
+
+    call = db.scalars(select(Call).where(Call.id == call_uuid)).first()
+    if not call or call.status in TERMINAL_STATES:
+        await websocket.close(code=1008, reason="Call not active")
+        return
+    expected_call_sid = call.provider_call_id
+
+    # 3. Enforce concurrency limit and reject duplicate active streams for the same call
+    with _ACTIVE_TWILIO_STREAMS_LOCK:
+        if call_id in _ACTIVE_TWILIO_STREAMS:
+            await websocket.close(code=1008, reason="Duplicate media stream")
+            return
+        if len(_ACTIVE_TWILIO_STREAMS) >= _MAX_CONCURRENT_STREAMS:
+            await websocket.close(code=1013, reason="Media stream capacity exceeded")
+            return
+        _ACTIVE_TWILIO_STREAMS.add(call_id)
+
     await websocket.accept()
-    logger.info(f"[Twilio Stream] WebSocket connected for call session: {call_id}")
+    logger.info(f"[Twilio Stream] Authenticated WebSocket connected for call session: {call_id}")
 
     stream_sid = None
     try:
         while True:
-            message = await websocket.receive_text()
-            data = json.loads(message)
-            event = data.get("event")
+            try:
+                message = await asyncio.wait_for(
+                    websocket.receive_text(),
+                    timeout=_STREAM_IDLE_TIMEOUT_S,
+                )
+            except asyncio.TimeoutError:
+                logger.warning(f"[Twilio Stream] Idle timeout for call: {call_id}")
+                await websocket.close(code=1000, reason="Stream idle timeout")
+                break
 
+            if len(message.encode("utf-8")) > _MAX_STREAM_MSG_BYTES:
+                logger.warning(f"[Twilio Stream] Oversized message rejected for call: {call_id}")
+                await websocket.close(code=1009, reason="Payload too large")
+                break
+
+            try:
+                data = json.loads(message)
+            except json.JSONDecodeError:
+                await websocket.close(code=1003, reason="Malformed JSON event")
+                break
+
+            if not isinstance(data, dict):
+                await websocket.close(code=1003, reason="Invalid event envelope")
+                break
+
+            event = data.get("event")
             if event == "start":
-                stream_sid = data.get("start", {}).get("streamSid")
+                start_meta = data.get("start") or {}
+                if not isinstance(start_meta, dict):
+                    await websocket.close(code=1003, reason="Invalid start payload")
+                    break
+                incoming_call_sid = start_meta.get("callSid")
+                if expected_call_sid and incoming_call_sid and incoming_call_sid != expected_call_sid:
+                    await websocket.close(code=1008, reason="Mismatched CallSid")
+                    break
+                incoming_stream_sid = start_meta.get("streamSid")
+                if stream_sid and incoming_stream_sid and incoming_stream_sid != stream_sid:
+                    await websocket.close(code=1008, reason="Duplicate start streamSid")
+                    break
+                stream_sid = incoming_stream_sid or f"MZ-{uuid.uuid4().hex[:12]}"
                 logger.info(f"[Twilio Stream] Stream started: {stream_sid}")
 
             elif event == "media":
-                # Raw audio payload from caller's phone (base64 mulaw 8000Hz)
-                payload_b64 = data.get("media", {}).get("payload")
-                # Ready for internal VAD/STT buffer processing
+                media_meta = data.get("media") or {}
+                payload_b64 = media_meta.get("payload") if isinstance(media_meta, dict) else None
+                if not isinstance(payload_b64, str) or len(payload_b64) > _MAX_STREAM_MSG_BYTES:
+                    await websocket.close(code=1009, reason="Invalid media payload")
+                    break
+                try:
+                    raw_audio = base64.b64decode(payload_b64, validate=True)
+                except Exception:
+                    await websocket.close(code=1003, reason="Invalid base64 audio")
+                    break
+                if len(raw_audio) > 32768:
+                    await websocket.close(code=1009, reason="Audio frame exceeds limit")
+                    break
 
             elif event == "stop":
                 logger.info(f"[Twilio Stream] Stream stopped for call: {call_id}")
@@ -876,7 +1024,10 @@ async def twilio_media_stream_websocket(websocket: WebSocket, call_id: str):
     except WebSocketDisconnect:
         logger.info(f"[Twilio Stream] WebSocket disconnected for call: {call_id}")
     except Exception as e:
-        logger.error(f"[Twilio Stream] WebSocket stream error: {e}")
+        logger.error(f"[Twilio Stream] WebSocket stream error ({type(e).__name__})")
+    finally:
+        with _ACTIVE_TWILIO_STREAMS_LOCK:
+            _ACTIVE_TWILIO_STREAMS.discard(call_id)
 
 
 # 笏笏笏笏笏笏笏笏笏笏笏笏笏笏笏笏笏笏笏笏笏笏笏笏笏笏笏笏笏笏笏笏笏笏笏笏笏笏笏笏笏笏笏笏笏笏笏笏笏笏笏笏笏笏笏笏笏笏笏笏笏笏笏笏笏笏笏笏笏笏笏笏笏笏笏笏笏笏
@@ -889,15 +1040,13 @@ async def twilio_status_callback(
     call_id: Optional[UUID] = Query(None),
     db: Session = Depends(get_db),
 ):
-    form_data = {}
-    try:
-        form_data = await request.form()
-    except Exception:
-        pass
+    form_data = dict(await request.form())
+    _verify_twilio_request(request, form_data)
 
     call_sid = form_data.get("CallSid")
-    call_status = (form_data.get("CallStatus") or "").lower()
+    call_status = (form_data.get("CallStatus") or "").strip().lower()
     call_duration = form_data.get("CallDuration")
+    sequence_num = str(form_data.get("SequenceNumber") or "")
 
     call = None
     if call_id:
@@ -908,45 +1057,73 @@ async def twilio_status_callback(
     if not call:
         return {"status": "ignored", "reason": "call_not_found"}
 
-    logger.info(f"[Twilio Status] Call {call.id} (SID {call_sid}): {call_status}")
+    # Prevent an unrelated CallSid from modifying another user's call record
+    if call_sid and call.provider_call_id and call.provider_call_id != call_sid:
+        logger.warning(f"[Twilio Status] CallSid mismatch rejected for call {call.id}")
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="CallSid mismatch")
 
-    # Synchronize state machine
-    if call_status in ("completed",):
-        if call.status != "completed":
-            call.status = "completed"
-            call.completed_at = datetime.now(timezone.utc)
-        if call_duration:
-            try:
-                call.duration = int(call_duration)
-            except (ValueError, TypeError):
-                pass
+    event_id = f"status:{call_sid or call.id}:{call_status}:{sequence_num}"
+    if not _record_twilio_webhook_event(
+        db,
+        call,
+        event_id=event_id,
+        event_type="twilio.status_callback",
+        metadata={"call_status": call_status, "sequence": sequence_num},
+    ):
         db.commit()
+        return {"status": "duplicate", "call_id": str(call.id), "current_status": call.status}
 
-        # Trigger Next Best Action analysis
-        try:
-            TelephonyService.generate_call_analysis(db, call.id, call.lead.business.owner_id)
-        except Exception as e:
-            logger.warning(f"[Twilio] Post-call analysis notice: {e}")
+    logger.info(f"[Twilio Status] Call {call.id}: {call_status}")
 
+    # Synchronize state machine strictly via validate_call_transition
+    target_status = None
+    if call_status == "completed":
+        target_status = "completed"
     elif call_status in ("busy", "no-answer"):
-        if call.status in ("in_progress", "scheduled"):
-            call.status = "no_answer"
-            call.outcome = "no_answer"
+        target_status = "no_answer"
+    elif call_status in ("failed", "canceled"):
+        target_status = "failed"
+    elif call_status == "in-progress":
+        target_status = "in_progress"
+
+    if target_status and call.status != target_status:
+        try:
+            validate_call_transition(call.status, target_status)
+        except ValueError:
+            db.commit()
+            return {"status": "ignored_transition", "call_id": str(call.id), "current_status": call.status}
+
+        call.status = target_status
+        if target_status == "completed":
+            call.completed_at = datetime.now(timezone.utc)
+            if call_duration:
+                try:
+                    call.duration = int(call_duration)
+                except (ValueError, TypeError):
+                    pass
+            _CALL_BRAINS.delete(str(call.id))
             db.commit()
             try:
-                TelephonyService.process_unanswered_retry(db, call.id, call.lead.business.owner_id)
+                if call.lead and call.lead.business:
+                    TelephonyService.generate_call_analysis(db, call.id, call.lead.business.owner_id)
             except Exception as e:
-                logger.warning(f"[Twilio] Retry schedule notice: {e}")
-
-    elif call_status in ("failed", "canceled"):
-        if call.status in ("in_progress", "scheduled"):
-            call.status = "failed"
+                logger.warning(f"[Twilio] Post-call analysis notice: {type(e).__name__}")
+        elif target_status == "no_answer":
+            call.outcome = "no_answer"
+            _CALL_BRAINS.delete(str(call.id))
             db.commit()
-
-    elif call_status in ("in-progress",):
-        if call.status == "scheduled":
-            call.status = "in_progress"
+            try:
+                if call.lead and call.lead.business:
+                    TelephonyService.process_unanswered_retry(db, call.id, call.lead.business.owner_id)
+            except Exception as e:
+                logger.warning(f"[Twilio] Retry schedule notice: {type(e).__name__}")
+        elif target_status == "failed":
+            _CALL_BRAINS.delete(str(call.id))
             db.commit()
+        else:
+            db.commit()
+    else:
+        db.commit()
 
     return {"status": "ok", "call_id": str(call.id), "current_status": call.status}
 
@@ -957,37 +1134,56 @@ async def twilio_amd_callback(
     call_id: Optional[str] = Query(None),
     db: Session = Depends(get_db),
 ):
-    form_data = {}
-    try:
-        form_data = await request.form()
-    except Exception:
-        pass
+    form_data = dict(await request.form())
+    _verify_twilio_request(request, form_data)
 
-    answered_by = form_data.get("AnsweredBy", "")
+    answered_by = str(form_data.get("AnsweredBy") or "")
     call_sid = form_data.get("CallSid")
 
     call = None
     if call_id:
         try:
-            call_uuid = uuid.UUID(str(call_id))
+            call_uuid = UUID(str(call_id))
             call = db.scalars(select(Call).where(Call.id == call_uuid)).first()
         except Exception:
             call = db.scalars(select(Call).where(Call.provider_call_id == str(call_id))).first()
     if not call and call_sid:
         call = db.scalars(select(Call).where(Call.provider_call_id == call_sid)).first()
 
-    if call and answered_by:
+    if not call:
+        return {"status": "ignored", "answered_by": answered_by}
+
+    if call_sid and call.provider_call_id and call.provider_call_id != call_sid:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="CallSid mismatch")
+
+    if not _record_twilio_webhook_event(
+        db,
+        call,
+        event_id=f"amd:{call_sid or call.id}:{answered_by}",
+        event_type="twilio.amd_callback",
+        metadata={"answered_by": answered_by},
+    ):
+        db.commit()
+        return {"status": "duplicate", "answered_by": answered_by}
+
+    if answered_by and call.status not in TERMINAL_STATES:
         meta = dict(call.metadata_json or {})
         meta["carrier_answered_by"] = answered_by
         call.metadata_json = meta
 
         if any(m in answered_by.lower() for m in ["machine", "voicemail"]):
-            call.outcome = "voicemail left"
-            call.status = "completed"
-            meta["voicemail_dropped"] = True
+            try:
+                validate_call_transition(call.status, "completed")
+                call.outcome = "voicemail left"
+                call.status = "completed"
+                call.completed_at = datetime.now(timezone.utc)
+                meta["voicemail_dropped"] = True
+                call.metadata_json = meta
+                _CALL_BRAINS.delete(str(call.id))
+            except ValueError:
+                pass
 
-        db.commit()
-
+    db.commit()
     return {"status": "ok", "answered_by": answered_by}
 
 
@@ -996,7 +1192,10 @@ async def twilio_amd_callback(
 # 笏笏笏笏笏笏笏笏笏笏笏笏笏笏笏笏笏笏笏笏笏笏笏笏笏笏笏笏笏笏笏笏笏笏笏笏笏笏笏笏笏笏笏笏笏笏笏笏笏笏笏笏笏笏笏笏笏笏笏笏笏笏笏笏笏笏笏笏笏笏笏笏笏笏笏笏笏笏
 
 @router.post("/amd-detect", summary="Analyze Answering Machine Detection (AMD) signal")
-def check_amd(request: AMDCheckRequest):
+def check_amd(
+    request: AMDCheckRequest,
+    current_user: AuthenticatedUser = Depends(get_current_user),
+):
     result = TelephonyService.detect_answering_machine(
         carrier_answered_by=request.carrier_answered_by,
         initial_transcript=request.initial_transcript,

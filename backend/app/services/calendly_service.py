@@ -264,9 +264,11 @@ class CalendlyService:
         contact_phone: Optional[str] = None,
         contact_email: Optional[str] = None,
         contact_name: Optional[str] = None,
+        owner_id: Optional[UUID] = None,
     ) -> Dict[str, Any]:
         """
         Dispatches SMS with the Calendly link to lead and creates CalendlyTracking record.
+        When owner_id is supplied, verifies lead ownership via Business.owner_id.
         """
         default_phone = cls._get_default_phone()
         default_email = cls._get_default_email()
@@ -275,8 +277,15 @@ class CalendlyService:
         if lead_id:
             try:
                 lead_uuid = uuid.UUID(str(lead_id))
-                lead = db.scalars(select(Lead).where(Lead.id == lead_uuid)).first()
-            except (ValueError, TypeError):
+                stmt = select(Lead).where(Lead.id == lead_uuid)
+                if owner_id is not None:
+                    stmt = stmt.join(Business, Lead.business_id == Business.id).where(Business.owner_id == owner_id)
+                lead = db.scalars(stmt).first()
+                if owner_id is not None and not lead:
+                    raise ValueError("Lead not found or access denied.")
+            except (ValueError, TypeError) as exc:
+                if owner_id is not None and "access denied" in str(exc):
+                    raise
                 lead = None
 
         # If lead_id was a non-UUID (e.g. demo slug "lead-101"), try matching by contact details

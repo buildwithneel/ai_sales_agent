@@ -5,10 +5,13 @@ Calendly API Routes for Vidur AI Sales Agent:
 - Active tracking management & simulation endpoints
 """
 
-import uuid
+import hashlib
+import hmac
 import logging
+import uuid
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
+from urllib.parse import urlparse
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status, Query
@@ -17,8 +20,10 @@ from pydantic import BaseModel, Field
 from sqlalchemy import select, desc
 from sqlalchemy.orm import Session
 
+from app.core.config import STRICT_ENVIRONMENTS, get_settings
 from app.core.security import AuthenticatedUser, get_current_user
 from app.db.database import get_db
+from app.db.models.business import Business
 from app.db.models.calendly_tracking import CalendlyTracking
 from app.db.models.lead import Lead
 from app.services.calendly_service import CalendlyService
@@ -26,6 +31,41 @@ from app.services.twilio_service import TwilioService
 
 logger = logging.getLogger("sales_platform.calendly_api")
 router = APIRouter(prefix="/calendly", tags=["Calendly Tracking & Booking"])
+
+
+def _is_safe_calendly_redirect(url: Optional[str]) -> bool:
+    if not url:
+        return False
+    try:
+        parsed = urlparse(url.strip())
+        if parsed.scheme != "https":
+            return False
+        host = (parsed.hostname or "").lower()
+        return host == "calendly.com" or host.endswith(".calendly.com")
+    except Exception:
+        return False
+
+
+def _verify_calendly_signature(raw_body: bytes, sig_header: Optional[str]) -> bool:
+    settings = get_settings()
+    secret = (getattr(settings, "CALENDLY_WEBHOOK_SECRET", "") or "").strip()
+    env = (settings.ENVIRONMENT or "").strip().lower()
+    if not secret:
+        return env not in STRICT_ENVIRONMENTS
+    if not sig_header:
+        return False
+    # Supports Calendly v2 "t=...,v1=..." or raw hex sha256 HMAC
+    parts = {}
+    for seg in sig_header.split(","):
+        if "=" in seg:
+            k, v = seg.split("=", 1)
+            parts[k.strip()] = v.strip()
+    if "t" in parts and "v1" in parts:
+        signed_payload = f"{parts['t']}.".encode("utf-8") + raw_body
+        expected = hmac.new(secret.encode("utf-8"), signed_payload, hashlib.sha256).hexdigest()
+        return hmac.compare_digest(parts["v1"], expected)
+    expected = hmac.new(secret.encode("utf-8"), raw_body, hashlib.sha256).hexdigest()
+    return hmac.compare_digest(sig_header.removeprefix("sha256=").strip(), expected)
 
 
 class ManualDispatchCalendlyRequest(BaseModel):
@@ -50,11 +90,11 @@ def tracking_redirect(
     to the organization's real free-tier Calendly booking page with pre-filled name/email.
     """
     tracking = CalendlyService.record_link_clicked(db, tracking_id)
-    if not tracking:
-        logger.warning(f"[Calendly Redirect] Tracking ID {tracking_id} not found. Fallback to default.")
+    if not tracking or not _is_safe_calendly_redirect(tracking.calendly_url):
+        logger.warning(f"[Calendly Redirect] Tracking ID {tracking_id} missing or unsafe target. Fallback to default.")
         return RedirectResponse(url="https://calendly.com", status_code=status.HTTP_307_TEMPORARY_REDIRECT)
 
-    logger.info(f"[Calendly Redirect] Prospect clicked link for lead {tracking.lead_id}. Redirecting to {tracking.calendly_url}")
+    logger.info(f"[Calendly Redirect] Prospect clicked link for lead {tracking.lead_id}.")
     return RedirectResponse(url=tracking.calendly_url, status_code=status.HTTP_307_TEMPORARY_REDIRECT)
 
 
@@ -65,11 +105,16 @@ async def calendly_webhook(
 ):
     """
     Receives real-time booking events from Calendly (e.g. invitee.created).
-    Automatically matches the booking with the lead and halts all future follow-up re-dials.
-    Works with both direct Calendly webhooks and free Zapier / Make webhooks.
+    Verifies Calendly-Webhook-Signature when configured or in strict environments.
     """
+    raw_body = await request.body()
+    sig_header = request.headers.get("Calendly-Webhook-Signature") or request.headers.get("calendly-webhook-signature")
+    if not _verify_calendly_signature(raw_body, sig_header):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Invalid Calendly webhook signature.")
+
     try:
-        body = await request.json()
+        import json as _json
+        body = _json.loads(raw_body.decode("utf-8")) if raw_body else {}
     except Exception:
         body = {}
 
@@ -148,8 +193,14 @@ def list_calendly_trackings(
     db: Session = Depends(get_db),
     current_user: AuthenticatedUser = Depends(get_current_user),
 ):
-    """Lists all active and historical Calendly tracking sessions for the dashboard."""
-    query = select(CalendlyTracking).order_by(desc(CalendlyTracking.created_at))
+    """Lists active and historical Calendly tracking sessions strictly scoped to the current user's workspaces."""
+    query = (
+        select(CalendlyTracking)
+        .join(Lead, CalendlyTracking.lead_id == Lead.id)
+        .join(Business, Lead.business_id == Business.id)
+        .where(Business.owner_id == current_user.id)
+        .order_by(desc(CalendlyTracking.created_at))
+    )
     if status_filter:
         query = query.where(CalendlyTracking.status == status_filter.lower())
 
@@ -210,7 +261,12 @@ def simulate_booking(
     and halts all future follow-up re-dials. Allows complete end-to-end testing
     without having to wait for a real Calendly appointment.
     """
-    tracking = db.scalars(select(CalendlyTracking).where(CalendlyTracking.id == tracking_id)).first()
+    tracking = db.scalars(
+        select(CalendlyTracking)
+        .join(Lead, CalendlyTracking.lead_id == Lead.id)
+        .join(Business, Lead.business_id == Business.id)
+        .where(CalendlyTracking.id == tracking_id, Business.owner_id == current_user.id)
+    ).first()
     if not tracking:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Tracking record not found")
 
@@ -281,6 +337,7 @@ def manual_dispatch_calendly_sms(
             language=request.language,
             server_base_url=base_url,
             followup_hours=24.0,
+            owner_id=current_user.id,
         )
     except ValueError as e:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))

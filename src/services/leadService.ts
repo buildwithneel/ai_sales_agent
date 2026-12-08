@@ -22,11 +22,19 @@ export class LeadDiscoveryService {
     const query = params.query || '';
     const limit = params.limit || 6;
 
+    const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+    try {
+      const token = sessionStorage.getItem('vidur_auth_token');
+      if (token) headers['Authorization'] = `Bearer ${token}`;
+    } catch {
+      // ignore sessionStorage error
+    }
+
     // Try primary endpoint
     try {
       const response = await fetch(`${this.baseUrl}/api/leads/discover`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers,
         body: JSON.stringify({ query, limit }),
       });
 
@@ -42,7 +50,7 @@ export class LeadDiscoveryService {
     try {
       const altResponse = await fetch(`${this.baseUrl}/api/discover-leads`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers,
         body: JSON.stringify({ query, limit }),
       });
 

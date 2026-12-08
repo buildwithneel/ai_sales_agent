@@ -2,6 +2,7 @@ from datetime import datetime, timezone
 from typing import List, Optional, Tuple
 from uuid import UUID
 from sqlalchemy import func, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 from app.db.models.business import Business
 from app.db.models.call import Call
@@ -186,7 +187,10 @@ class CallService:
         Processes voice provider webhook with strict idempotency and lifecycle checks.
         Never trust arbitrary user IDs; call is verified directly.
         """
-        call = db.scalars(select(Call).where(Call.id == call_id)).first()
+        stmt = select(Call).where(Call.id == call_id)
+        if db.bind is not None and db.bind.dialect.name == "postgresql":
+            stmt = stmt.with_for_update()
+        call = db.scalars(stmt).first()
         if not call:
             raise ValueError(f"Call with ID '{call_id}' does not exist.")
 
@@ -251,7 +255,16 @@ class CallService:
         )
         db.add(webhook_event)
 
-        db.commit()
+        try:
+            db.commit()
+        except IntegrityError:
+            db.rollback()
+            return CallWebhookResponse(
+                status="ignored",
+                call_id=call.id,
+                current_status=call.status,
+                message=f"Duplicate event '{payload.event_id}' from provider '{payload.provider}' ignored.",
+            )
         db.refresh(call)
 
         return CallWebhookResponse(

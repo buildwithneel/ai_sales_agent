@@ -1,10 +1,13 @@
 """
-seed_users.py — Seeds default admin and sales_rep users for development/testing.
-Run from backend/ directory: python seed_users.py
+seed_users.py — Development-only seed helper.
+Never seeds default accounts in production or staging environments.
 """
+import os
 import sys
-sys.path.insert(0, '.')
 
+sys.path.insert(0, ".")
+
+from app.core.config import STRICT_ENVIRONMENTS, get_settings
 from app.db.database import SessionLocal
 from app.services.auth_service import register_user
 
@@ -41,18 +44,35 @@ SEED_USERS = [
     },
 ]
 
-db = SessionLocal()
-for user in SEED_USERS:
+
+def seed_dev_users() -> int:
+    """Seed development-only accounts when running strictly in development mode."""
+    env = (os.getenv("ENVIRONMENT") or get_settings().ENVIRONMENT or "development").strip().lower()
+    if env in STRICT_ENVIRONMENTS or env == "test":
+        return 0
+
+    created_count = 0
+    db = SessionLocal()
     try:
-        profile = register_user(
-            db=db,
-            email=user["email"],
-            password=user["password"],
-            full_name=user["full_name"],
-            role=user["role"],
-        )
-        print(f"Created: {profile.email} (role={profile.role})")
-    except ValueError as e:
-        print(f"Skipped (already exists): {user['email']} — {e}")
-db.close()
-print("Seed complete.")
+        for user in SEED_USERS:
+            try:
+                profile = register_user(
+                    db=db,
+                    email=user["email"],
+                    password=user["password"],
+                    full_name=user["full_name"],
+                    role=user["role"],
+                    must_change_password=True,
+                )
+                created_count += 1
+                print(f"Created dev seed user: {profile.email} (role={profile.role})")
+            except ValueError:
+                pass
+    finally:
+        db.close()
+    return created_count
+
+
+if __name__ == "__main__":
+    n = seed_dev_users()
+    print(f"Seed complete ({n} created).")

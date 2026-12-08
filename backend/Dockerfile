@@ -18,8 +18,18 @@ RUN pip install --no-cache-dir --upgrade pip && pip install --no-cache-dir -r re
 # Copy application code
 COPY . .
 
+# Create dedicated non-root runtime user and grant writable workspace permissions
+RUN groupadd --gid 10001 vidur && \
+    useradd --uid 10001 --gid vidur --create-home --shell /bin/bash vidur && \
+    chown -R vidur:vidur /app
+
+USER vidur
+
 # Expose port
 EXPOSE 8000
+
+HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
+    CMD python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=3)" || exit 1
 
 # Apply Alembic migrations then start the API server
 CMD ["sh", "-c", "python -m alembic upgrade head && python api_server.py"]

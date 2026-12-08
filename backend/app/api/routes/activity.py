@@ -65,7 +65,7 @@ def get_my_activity(
     return [
         ActivityEntry(
             id=str(log.id),
-            user_id=str(log.user_id),
+            user_id=str(log.user_id) if log.user_id else "deleted-user",
             action_type=log.action_type,
             resource=log.resource,
             timestamp=log.timestamp.isoformat() if log.timestamp else "",
@@ -98,7 +98,7 @@ def get_all_activity(
     return [
         ActivityEntry(
             id=str(log.id),
-            user_id=str(log.user_id),
+            user_id=str(log.user_id) if log.user_id else "deleted-user",
             action_type=log.action_type,
             resource=log.resource,
             timestamp=log.timestamp.isoformat() if log.timestamp else "",
