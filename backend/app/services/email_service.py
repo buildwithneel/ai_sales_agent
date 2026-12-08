@@ -597,30 +597,29 @@ class EmailService:
                         pass
 
                 if not target_uid:
-                    prof = db.query(Profile).filter(Profile.role == "admin").first()
-                    if not prof:
-                        prof = db.query(Profile).first()
-                    if prof:
-                        target_uid = prof.id
+                    prof_row = db.query(Profile.id).filter(Profile.role == "admin").first()
+                    if not prof_row:
+                        prof_row = db.query(Profile.id).first()
+                    if prof_row:
+                        target_uid = prof_row[0]
 
-                if target_uid:
-                    log_entry = ActivityLog(
-                        id=uuid_mod.uuid4(),
-                        user_id=target_uid,
-                        action_type="email_dispatched",
-                        resource=lead_id or recipient,
-                        extra_metadata={
-                            "delivery_id": delivery_id,
-                            "recipient": recipient,
-                            "company_name": company_name,
-                            "subject": subject,
-                            "mode": mode,
-                            "error": error,
-                            "timestamp": time.time(),
-                        },
-                    )
-                    db.add(log_entry)
-                    db.commit()
+                log_entry = ActivityLog(
+                    id=uuid_mod.uuid4(),
+                    user_id=target_uid,
+                    action_type="email_dispatched",
+                    resource=lead_id or recipient,
+                    extra_metadata={
+                        "delivery_id": delivery_id,
+                        "recipient": recipient,
+                        "company_name": company_name,
+                        "subject": subject,
+                        "mode": mode,
+                        "error": error,
+                        "timestamp": time.time(),
+                    },
+                )
+                db.add(log_entry)
+                db.commit()
             finally:
                 db.close()
         except Exception as e:

@@ -119,8 +119,9 @@ jobs:
             tests/test_caller_safety_adversarial.py \
             -v
 
-      - name: Run Core Platform & Twilio Regression suites
+      - name: Initialize local CI SQLite test schema & run Core/Security Regression suites
         run: |
+          python -c "import sys; sys.path.insert(0, 'backend'); from app.db.database import init_db; init_db()"
           python -m pytest \
             tests/test_business_registration.py \
             tests/test_data_backbone_integration.py \
@@ -130,6 +131,11 @@ jobs:
             tests/test_groq_fine_tuning_and_eval.py \
             tests/test_tc02_verification.py \
             tests/test_twilio_integration.py \
+            tests/test_security_auth_jwt.py \
+            tests/test_security_telephony.py \
+            tests/test_security_multitenancy.py \
+            tests/test_security_caller_safety.py \
+            tests/test_security_ai_ssrf_uploads_headers.py \
             -v
 
   security-hygiene:

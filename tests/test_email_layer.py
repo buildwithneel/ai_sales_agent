@@ -16,11 +16,14 @@ if backend_path not in sys.path:
     sys.path.insert(0, backend_path)
 
 from app.services.email_service import EmailService, email_service
-from app.db.database import SessionLocal
+from app.db.database import SessionLocal, init_db
 from app.db.models.activity_log import ActivityLog
 
 
 class TestEmailService(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        init_db()
     def test_email_validation(self):
         """Test recipient email address format validation."""
         valid_cases = [
