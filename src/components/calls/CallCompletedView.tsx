@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useState } from 'react';
 import {
   CheckCircle2,
   Clock,
@@ -29,6 +29,7 @@ export const CallCompletedView: React.FC<CallCompletedViewProps> = ({
   onViewResults,
   onBackToLead
 }) => {
+  const [isExporting, setIsExporting] = useState(false);
   const qualificationItems = Object.values(session.qualification);
   const confirmedCount = qualificationItems.filter((q) => q.status === 'confirmed').length;
   const totalCount = qualificationItems.length;
@@ -165,10 +166,13 @@ export const CallCompletedView: React.FC<CallCompletedViewProps> = ({
           <Button
             variant="secondary"
             size="md"
+            disabled={isExporting}
             leftIcon={<FileDown className="w-4 h-4 text-emerald-400" />}
-            onClick={() => {
+            onClick={async () => {
+              if (isExporting) return;
+              setIsExporting(true);
               try {
-                PDFReportService.generateCallReport({
+                await PDFReportService.generateCallReport({
                   companyName: session.companyName,
                   callId: session.callId,
                   leadId: session.leadId,
@@ -185,11 +189,13 @@ export const CallCompletedView: React.FC<CallCompletedViewProps> = ({
                 toast.success('Executive PDF Report downloaded successfully');
               } catch (e) {
                 toast.error('Failed to download PDF report');
+              } finally {
+                setIsExporting(false);
               }
             }}
             className="w-full sm:w-auto text-xs font-semibold border-2 border-emerald-500 text-emerald-500 hover:bg-emerald-500 hover:text-white transition-all duration-200"
           >
-            Download PDF
+            {isExporting ? 'Downloading...' : 'Download PDF'}
           </Button>
 
           <Button

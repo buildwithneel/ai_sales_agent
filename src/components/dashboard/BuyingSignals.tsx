@@ -18,49 +18,49 @@ export interface BuyingSignalsProps {
   className?: string;
 }
 
-export const BuyingSignals: React.FC<BuyingSignalsProps> = ({ signals, className = '' }) => {
+const DEFAULT_SIGNALS: BuyingSignalItem[] = [
+  {
+    id: 'bs-101',
+    opportunityId: 'opp-101',
+    companyName: 'Razorpay',
+    type: 'Hiring Surge',
+    description: 'Hiring 5 Outbound SDRs & Head of Sales Ops; legacy dialer contract renewal in 45 days.',
+    timestamp: '42m ago',
+    impactScore: 95,
+  },
+  {
+    id: 'bs-102',
+    opportunityId: 'opp-102',
+    companyName: 'Freshworks',
+    type: 'Tech Migration',
+    description: 'Legacy telephony provider decommissioned; evaluating sub-50ms AI voice calling API.',
+    timestamp: '1h ago',
+    impactScore: 92,
+  },
+  {
+    id: 'bs-103',
+    opportunityId: 'opp-103',
+    companyName: 'PharmEasy',
+    type: 'Growth Capital',
+    description: 'Series-D ₹200 Cr round closed; evaluating compliance-grade outbound AI voice qualification.',
+    timestamp: '3h ago',
+    impactScore: 91,
+  },
+  {
+    id: 'bs-104',
+    opportunityId: 'opp-104',
+    companyName: 'Delhivery',
+    type: 'Intent Surge',
+    description: 'Category comparison surge logged on G2 matrix; multi-touch distribution hub evaluation.',
+    timestamp: '5h ago',
+    impactScore: 86,
+  },
+];
+
+export const BuyingSignals: React.FC<BuyingSignalsProps> = React.memo(({ signals, className = '' }) => {
   const navigate = useNavigate();
 
-  const defaultSignals: BuyingSignalItem[] = [
-    {
-      id: 'bs-101',
-      opportunityId: 'opp-101',
-      companyName: 'Razorpay',
-      type: 'Hiring Surge',
-      description: 'Hiring 5 Outbound SDRs & Head of Sales Ops; legacy dialer contract renewal in 45 days.',
-      timestamp: '42m ago',
-      impactScore: 95,
-    },
-    {
-      id: 'bs-102',
-      opportunityId: 'opp-102',
-      companyName: 'Freshworks',
-      type: 'Tech Migration',
-      description: 'Legacy telephony provider decommissioned; evaluating sub-50ms AI voice calling API.',
-      timestamp: '1h ago',
-      impactScore: 92,
-    },
-    {
-      id: 'bs-103',
-      opportunityId: 'opp-103',
-      companyName: 'PharmEasy',
-      type: 'Growth Capital',
-      description: 'Series-D ₹200 Cr round closed; evaluating compliance-grade outbound AI voice qualification.',
-      timestamp: '3h ago',
-      impactScore: 91,
-    },
-    {
-      id: 'bs-104',
-      opportunityId: 'opp-104',
-      companyName: 'Delhivery',
-      type: 'Intent Surge',
-      description: 'Category comparison surge logged on G2 matrix; multi-touch distribution hub evaluation.',
-      timestamp: '5h ago',
-      impactScore: 86,
-    },
-  ];
-
-  const items = signals || defaultSignals;
+  const items = signals || DEFAULT_SIGNALS;
 
   const getSignalIcon = (type: string) => {
     const t = type.toLowerCase();
@@ -137,4 +137,4 @@ export const BuyingSignals: React.FC<BuyingSignalsProps> = ({ signals, className
       </div>
     </div>
   );
-};
+});

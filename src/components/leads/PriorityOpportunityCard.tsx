@@ -26,7 +26,7 @@ export interface PriorityOpportunityCardProps {
   className?: string;
 }
 
-export const PriorityOpportunityCard: React.FC<PriorityOpportunityCardProps> = ({
+export const PriorityOpportunityCard: React.FC<PriorityOpportunityCardProps> = React.memo(({
   lead,
   onCall,
   onAddToPipeline,
@@ -56,7 +56,7 @@ export const PriorityOpportunityCard: React.FC<PriorityOpportunityCardProps> = (
       role="article"
       aria-label={`Priority Opportunity: ${lead.companyName}, Intent Score ${lead.intentScore}`}
       onKeyDown={(e) => {
-        if (e.key === 'Enter') handleView();
+        if (e.target === e.currentTarget && e.key === 'Enter') handleView();
       }}
       className={`p-4 sm:p-5 bg-surface border border-signal-high/30 hover:border-signal-high/70 rounded-xl space-y-3.5 transition-colors duration-150 relative group shadow-xs cursor-pointer select-none focus:outline-none focus:ring-1 focus:ring-primary min-w-0 h-auto flex flex-col justify-between ${className}`}
     >
@@ -224,4 +224,4 @@ export const PriorityOpportunityCard: React.FC<PriorityOpportunityCardProps> = (
       </div>
     </div>
   );
-};
+});

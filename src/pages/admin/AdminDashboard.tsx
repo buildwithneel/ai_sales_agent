@@ -72,28 +72,35 @@ export const AdminDashboard: React.FC = () => {
   const [notification, setNotification] = useState<string | null>(null);
   const API_BASE = import.meta.env.VITE_API_URL || 'http://localhost:8000';
 
-  const fetchQueue = async () => {
+  const fetchQueue = async (signal?: AbortSignal) => {
+    const validSignal = signal instanceof AbortSignal ? signal : undefined;
     setIsLoading(true);
     try {
       const res = await fetch(`${API_BASE}/api/admin/compliance/queue`, {
         headers: token ? { Authorization: `Bearer ${token}` } : {},
+        signal: validSignal,
       });
+      if (validSignal?.aborted) return;
       if (res.ok) {
         const data = await res.json();
-        if (data && data.length > 0) {
+        if (!validSignal?.aborted && data && data.length > 0) {
           setComplianceQueue(data);
         }
       }
     } catch {
       // Keep state
     } finally {
-      setIsLoading(false);
+      if (!validSignal?.aborted) {
+        setIsLoading(false);
+      }
     }
   };
 
   useEffect(() => {
-    fetchQueue();
-  }, []);
+    const controller = new AbortController();
+    fetchQueue(controller.signal);
+    return () => controller.abort();
+  }, [API_BASE, token]);
 
   const handleReview = async (id: string, decision: 'approved' | 'rejected') => {
     try {
@@ -151,7 +158,7 @@ export const AdminDashboard: React.FC = () => {
         <Button
           variant="secondary"
           size="sm"
-          onClick={fetchQueue}
+          onClick={() => fetchQueue()}
           isLoading={isLoading}
           leftIcon={<RefreshCw className={`w-3.5 h-3.5 ${isLoading ? 'animate-spin' : ''}`} />}
         >

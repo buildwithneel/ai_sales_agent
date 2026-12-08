@@ -1,5 +1,14 @@
-import * as XLSX from 'xlsx';
 import { DiscoveredLead } from '../types/leads';
+
+async function loadXlsx() {
+  try {
+    return await import('xlsx');
+  } catch (err) {
+    throw new Error(
+      `Failed to load spreadsheet exporter: ${err instanceof Error ? err.message : 'Unknown error'}`
+    );
+  }
+}
 
 export interface LeadExportRow {
   Name: string;
@@ -16,13 +25,15 @@ export interface LeadExportRow {
   'Discovery Date': string;
 }
 
-function sanitizeSpreadsheetCell(value: string): string {
-  if (!value) return value;
-  const first = value.charAt(0);
+function sanitizeSpreadsheetCell(value: unknown): string {
+  if (value == null) return '';
+  const str = String(value);
+  if (!str) return str;
+  const first = str.charAt(0);
   if (first === '=' || first === '+' || first === '-' || first === '@' || first === '\t' || first === '\r') {
-    return `'${value}`;
+    return `'${str}`;
   }
-  return value;
+  return str;
 }
 
 export function formatLeadForExport(lead: DiscoveredLead): LeadExportRow {
@@ -83,10 +94,28 @@ export function formatLeadForExport(lead: DiscoveredLead): LeadExportRow {
   };
 }
 
-export function exportToCSV(leads: DiscoveredLead[], filename = 'vidur_leads_export.csv'): void {
+function escapeCsvField(value: unknown): string {
+  const str = value == null ? '' : String(value);
+  if (/[",\r\n]/.test(str)) {
+    return `"${str.replace(/"/g, '""')}"`;
+  }
+  return str;
+}
+
+function serializeRowsToCsv(rows: LeadExportRow[]): string {
+  if (rows.length === 0) return '';
+  const headers = Object.keys(rows[0]) as Array<keyof LeadExportRow>;
+  const headerLine = headers.map((h) => escapeCsvField(h)).join(',');
+  const bodyLines = rows.map((row) => headers.map((h) => escapeCsvField(row[h])).join(','));
+  return [headerLine, ...bodyLines].join('\n');
+}
+
+export async function exportToCSV(
+  leads: DiscoveredLead[],
+  filename = 'vidur_leads_export.csv'
+): Promise<void> {
   const rows = leads.map(formatLeadForExport);
-  const worksheet = XLSX.utils.json_to_sheet(rows);
-  const csvContent = XLSX.utils.sheet_to_csv(worksheet);
+  const csvContent = serializeRowsToCsv(rows);
 
   const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
   const url = URL.createObjectURL(blob);
@@ -99,7 +128,11 @@ export function exportToCSV(leads: DiscoveredLead[], filename = 'vidur_leads_exp
   URL.revokeObjectURL(url);
 }
 
-export function exportToXLSX(leads: DiscoveredLead[], filename = 'vidur_leads_export.xlsx'): void {
+export async function exportToXLSX(
+  leads: DiscoveredLead[],
+  filename = 'vidur_leads_export.xlsx'
+): Promise<void> {
+  const XLSX = await loadXlsx();
   const rows = leads.map(formatLeadForExport);
   const worksheet = XLSX.utils.json_to_sheet(rows);
 

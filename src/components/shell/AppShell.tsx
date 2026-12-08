@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useCallback, useState, useEffect } from 'react';
 import { useNavigate, useLocation } from 'react-router-dom';
 import { TopBar } from './TopBar';
 import { GlobalSearch } from './GlobalSearch';
@@ -10,12 +10,24 @@ export interface AppShellProps {
   children: React.ReactNode;
 }
 
+const noop = () => {};
+
 export const AppShell: React.FC<AppShellProps> = ({ children }) => {
   const [searchOpen, setSearchOpen] = useState(false);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
 
   const navigate = useNavigate();
   const location = useLocation();
+
+  const handleOpenSearch = useCallback(() => setSearchOpen(true), []);
+  const handleCloseSearch = useCallback(() => setSearchOpen(false), []);
+  const handleOpenShortcuts = useCallback(() => setShortcutsOpen(true), []);
+  const handleCloseShortcuts = useCallback(() => setShortcutsOpen(false), []);
+  const handleGlobalAction = useCallback((actionKey: string) => {
+    if (actionKey === 'shortcuts') {
+      setShortcutsOpen(true);
+    }
+  }, []);
 
   // Global Keyboard Shortcuts
   useEffect(() => {
@@ -66,12 +78,12 @@ export const AppShell: React.FC<AppShellProps> = ({ children }) => {
   }, [navigate]);
 
   return (
-    <div className="min-h-screen bg-background text-foreground flex flex-col overflow-hidden">
+    <div className="min-h-screen bg-background text-foreground flex flex-col overflow-x-clip">
       {/* Top Header */}
       <TopBar
-        onOpenSearch={() => setSearchOpen(true)}
-        onOpenMobileNav={() => {}}
-        onOpenShortcuts={() => setShortcutsOpen(true)}
+        onOpenSearch={handleOpenSearch}
+        onOpenMobileNav={noop}
+        onOpenShortcuts={handleOpenShortcuts}
       />
 
       {/* Main Content Area */}
@@ -82,16 +94,12 @@ export const AppShell: React.FC<AppShellProps> = ({ children }) => {
       {/* Global Command Palette */}
       <GlobalSearch
         isOpen={searchOpen}
-        onClose={() => setSearchOpen(false)}
-        onActionTrigger={(actionKey) => {
-          if (actionKey === 'shortcuts') {
-            setShortcutsOpen(true);
-          }
-        }}
+        onClose={handleCloseSearch}
+        onActionTrigger={handleGlobalAction}
       />
 
       {/* Keyboard Shortcuts Help Modal */}
-      <KeyboardShortcutsModal isOpen={shortcutsOpen} onClose={() => setShortcutsOpen(false)} />
+      <KeyboardShortcutsModal isOpen={shortcutsOpen} onClose={handleCloseShortcuts} />
 
       {/* Ambient Spotlight Cursor & Navigation Dock */}
       <SpotlightCursor />

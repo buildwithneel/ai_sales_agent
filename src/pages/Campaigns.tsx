@@ -1,4 +1,4 @@
-import React, { useState, useMemo, useCallback, useEffect } from 'react';
+import React, { useState, useMemo, useCallback, useEffect, useRef } from 'react';
 import { toast } from 'sonner';
 import { SalesCampaign } from '../types/campaigns';
 import { mockCampaignsData } from '../data/mockCampaigns';
@@ -20,15 +20,22 @@ export const Campaigns: React.FC = () => {
   const [isBuilderOpen, setIsBuilderOpen] = useState(false);
   const [isRefreshing, setIsRefreshing] = useState(false);
 
+  const fetchAbortRef = useRef<AbortController | null>(null);
+
   useEffect(() => {
-    let isMounted = true;
-    dataBackboneService.getCampaigns().then((camps) => {
-      if (isMounted && camps && camps.length > 0) {
-        setCampaignsList(camps);
-      }
-    });
+    const controller = new AbortController();
+    fetchAbortRef.current = controller;
+    dataBackboneService
+      .getCampaigns({ signal: controller.signal })
+      .then((camps) => {
+        if (!controller.signal.aborted && camps && camps.length > 0) {
+          setCampaignsList(camps);
+        }
+      })
+      .catch(() => {});
     return () => {
-      isMounted = false;
+      controller.abort();
+      fetchAbortRef.current?.abort();
     };
   }, []);
 
@@ -59,16 +66,25 @@ export const Campaigns: React.FC = () => {
   }, []);
 
   const handleRefresh = useCallback(() => {
+    fetchAbortRef.current?.abort();
+    const controller = new AbortController();
+    fetchAbortRef.current = controller;
     setIsRefreshing(true);
-    dataBackboneService.getCampaigns().then((camps) => {
-      if (camps && camps.length > 0) {
-        setCampaignsList(camps);
-      }
-      setIsRefreshing(false);
-      toast.success('Campaign metrics updated');
-    }).catch(() => {
-      setIsRefreshing(false);
-    });
+    dataBackboneService
+      .getCampaigns({ signal: controller.signal })
+      .then((camps) => {
+        if (controller.signal.aborted) return;
+        if (camps && camps.length > 0) {
+          setCampaignsList(camps);
+        }
+        setIsRefreshing(false);
+        toast.success('Campaign metrics updated');
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) {
+          setIsRefreshing(false);
+        }
+      });
   }, []);
 
   return (

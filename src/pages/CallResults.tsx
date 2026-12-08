@@ -80,14 +80,17 @@ export const CallResults: React.FC = () => {
     setData(initialData);
     setRecommendationState({ status: 'RECOMMENDED' });
 
+    const controller = new AbortController();
     // Also synchronize live call from backend if activeCallId is 'latest' or starts with 'call-snap'
     if (activeCallId === 'latest' || activeCallId.startsWith('call-snap') || activeCallId.includes('razorpay')) {
       const apiBase = ((import.meta.env.VITE_API_URL as string) || 'http://localhost:8000').replace(/\/+$/, '');
       fetch(`${apiBase}/api/calls/latest`, {
         headers: token ? { Authorization: `Bearer ${token}` } : {},
+        signal: controller.signal,
       })
         .then((res) => (res.ok ? res.json() : null))
         .then((json) => {
+          if (controller.signal.aborted) return;
           if (json?.call && (json.call.companyName || json.call.transcript?.length)) {
             const call = json.call;
             setData((prev) => ({
@@ -118,6 +121,7 @@ export const CallResults: React.FC = () => {
         })
         .catch(() => {});
     }
+    return () => controller.abort();
   }, [activeCallId, token]);
 
   const jumpTimersRef = React.useRef<NodeJS.Timeout[]>([]);

@@ -7,7 +7,8 @@ export interface SalesFunnelProps {
   className?: string;
 }
 
-export const SalesFunnel: React.FC<SalesFunnelProps> = ({ stages, className = '' }) => {
+export const SalesFunnel: React.FC<SalesFunnelProps> = React.memo(({ stages, className = '' }) => {
+  const maxCount = Number.isFinite(stages[0]?.count) ? stages[0].count : 0;
   return (
     <div className={`bg-surface-0 border border-border-default rounded-xl p-4 sm:p-5 space-y-4 shadow-xs ${className}`}>
       <div className="flex items-center justify-between gap-2 border-b border-border-subtle pb-2.5">
@@ -28,8 +29,8 @@ export const SalesFunnel: React.FC<SalesFunnelProps> = ({ stages, className = ''
       {/* Funnel Stages Stack */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5">
         {stages.map((stage, idx) => {
-          const maxCount = stages[0].count;
-          const pct = Math.round((stage.count / maxCount) * 100);
+          const safeCount = Number.isFinite(stage.count) ? stage.count : 0;
+          const pct = maxCount > 0 ? Math.min(100, Math.round((safeCount / maxCount) * 100)) : 0;
 
           return (
             <div
@@ -66,4 +67,4 @@ export const SalesFunnel: React.FC<SalesFunnelProps> = ({ stages, className = ''
       </div>
     </div>
   );
-};
+});

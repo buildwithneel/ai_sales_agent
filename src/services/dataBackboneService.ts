@@ -5,20 +5,19 @@ import { mockDiscoveredLeads } from '../data/leads';
 import { mockCampaignsData } from '../data/mockCampaigns';
 import { mockAnalyticsDataByRange } from '../data/mockAnalytics';
 import { getResolvableSourceUrl } from '../utils/sourceUrl';
+import { getServiceToken, setServiceToken } from './authTokenStore';
+
+export { setServiceToken };
 
 const API_BASE = import.meta.env.VITE_API_URL || 'http://localhost:8000';
-
-// ── In-memory token store ──
-// Set by AuthContext on login/logout; never written to localStorage.
-let _memToken: string | null = null;
-export function setServiceToken(token: string | null) { _memToken = token; }
 
 function getAuthHeader(): HeadersInit {
   const headers: Record<string, string> = {
     'Content-Type': 'application/json',
   };
-  if (_memToken) {
-    headers['Authorization'] = `Bearer ${_memToken}`;
+  const token = getServiceToken();
+  if (token) {
+    headers['Authorization'] = `Bearer ${token}`;
   }
   return headers;
 }
@@ -233,10 +232,11 @@ export function mapBackendCampaignToSalesCampaign(camp: BackendCampaign): SalesC
 
 export const dataBackboneService = {
   // ─── LEADS ────────────────────────────────────────────────────────
-  async getLeads(): Promise<DiscoveredLead[]> {
+  async getLeads(options?: { signal?: AbortSignal }): Promise<DiscoveredLead[]> {
     try {
       const res = await fetch(`${API_BASE}/api/leads?page_size=100`, {
         headers: getAuthHeader(),
+        signal: options?.signal,
       });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const data = await res.json();
@@ -254,6 +254,9 @@ export const dataBackboneService = {
         });
       }
     } catch (err) {
+      if (options?.signal?.aborted || (err instanceof DOMException && err.name === 'AbortError')) {
+        throw err;
+      }
       console.warn('Backend /api/leads request failed; using local lead data:', err);
     }
     return mockDiscoveredLeads;
@@ -290,10 +293,11 @@ export const dataBackboneService = {
   },
 
   // ─── CAMPAIGNS ───────────────────────────────────────────────────
-  async getCampaigns(): Promise<SalesCampaign[]> {
+  async getCampaigns(options?: { signal?: AbortSignal }): Promise<SalesCampaign[]> {
     try {
       const res = await fetch(`${API_BASE}/api/campaigns`, {
         headers: getAuthHeader(),
+        signal: options?.signal,
       });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const data: BackendCampaign[] = await res.json();
@@ -301,20 +305,27 @@ export const dataBackboneService = {
         return data.map(mapBackendCampaignToSalesCampaign);
       }
     } catch (err) {
+      if (options?.signal?.aborted || (err instanceof DOMException && err.name === 'AbortError')) {
+        throw err;
+      }
       console.warn('Backend /api/campaigns failed; using fallback campaign list:', err);
     }
     return mockCampaignsData;
   },
 
-  async getCampaign(id: string): Promise<SalesCampaign | null> {
+  async getCampaign(id: string, options?: { signal?: AbortSignal }): Promise<SalesCampaign | null> {
     try {
       const res = await fetch(`${API_BASE}/api/campaigns/${id}`, {
         headers: getAuthHeader(),
+        signal: options?.signal,
       });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const data: BackendCampaign = await res.json();
       return mapBackendCampaignToSalesCampaign(data);
     } catch (err) {
+      if (options?.signal?.aborted || (err instanceof DOMException && err.name === 'AbortError')) {
+        throw err;
+      }
       console.warn(`Backend /api/campaigns/${id} failed:`, err);
       const fallback = mockCampaignsData.find((c) => c.id === id);
       return fallback || null;
@@ -354,7 +365,8 @@ export const dataBackboneService = {
   async getAnalyticsMetrics(
     dateRange: DateRangePreset = '30d',
     startDate?: string,
-    endDate?: string
+    endDate?: string,
+    options?: { signal?: AbortSignal }
   ): Promise<SalesAnalyticsDataset> {
     const fallback = mockAnalyticsDataByRange[dateRange] || mockAnalyticsDataByRange['30d'];
     try {
@@ -364,6 +376,7 @@ export const dataBackboneService = {
 
       const res = await fetch(url, {
         headers: getAuthHeader(),
+        signal: options?.signal,
       });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const live: BackendAnalyticsMetrics = await res.json();
@@ -397,6 +410,9 @@ export const dataBackboneService = {
         trendChartData: live.trendChartData || [],
       };
     } catch (err) {
+      if (options?.signal?.aborted || (err instanceof DOMException && err.name === 'AbortError')) {
+        throw err;
+      }
       console.warn('Backend /api/analytics/metrics failed; using default analytics dataset:', err);
       return fallback;
     }
@@ -433,10 +449,11 @@ export const dataBackboneService = {
   },
 
   // ─── SEGMENTS ────────────────────────────────────────────────────
-  async getSegments(): Promise<SavedSegment[]> {
+  async getSegments(options?: { signal?: AbortSignal }): Promise<SavedSegment[]> {
     try {
       const res = await fetch(`${API_BASE}/api/segments`, {
         headers: getAuthHeader(),
+        signal: options?.signal,
       });
       if (res.ok) {
         const data = await res.json();
@@ -455,6 +472,9 @@ export const dataBackboneService = {
         }
       }
     } catch (err) {
+      if (options?.signal?.aborted || (err instanceof DOMException && err.name === 'AbortError')) {
+        throw err;
+      }
       console.warn('Backend /api/segments failed, using local storage fallback:', err);
     }
 
@@ -707,8 +727,9 @@ export const dataBackboneService = {
     const formData = new FormData();
     formData.append('file', file);
     const headers: Record<string, string> = {};
-    if (_memToken) {
-      headers['Authorization'] = `Bearer ${_memToken}`;
+    const token = getServiceToken();
+    if (token) {
+      headers['Authorization'] = `Bearer ${token}`;
     }
 
     try {

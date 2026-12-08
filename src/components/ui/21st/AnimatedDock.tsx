@@ -1,4 +1,4 @@
-import React, { useRef } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { motion, useMotionValue, useSpring, useTransform } from 'framer-motion';
 import { PhoneCall, Search, Zap, Bot, BarChart2, LayoutDashboard, CalendarCheck, Target, ShieldAlert } from 'lucide-react';
 import { useNavigate, useLocation } from 'react-router-dom';
@@ -37,6 +37,30 @@ export const AnimatedDock: React.FC<AnimatedDockProps> = ({
   const navigate = useNavigate();
   const location = useLocation();
   const { isAdmin } = useAuth();
+  const [enableMagnification, setEnableMagnification] = useState(() => {
+    if (typeof window === 'undefined' || !window.matchMedia) return false;
+    return (
+      window.matchMedia('(hover: hover) and (pointer: fine)').matches &&
+      !window.matchMedia('(prefers-reduced-motion: reduce)').matches
+    );
+  });
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || !window.matchMedia) return;
+    const fineMq = window.matchMedia('(hover: hover) and (pointer: fine)');
+    const motionMq = window.matchMedia('(prefers-reduced-motion: reduce)');
+    const update = () => {
+      const fine = fineMq.matches && !motionMq.matches;
+      setEnableMagnification(fine);
+      if (!fine) mouseX.set(Infinity);
+    };
+    fineMq.addEventListener?.('change', update);
+    motionMq.addEventListener?.('change', update);
+    return () => {
+      fineMq.removeEventListener?.('change', update);
+      motionMq.removeEventListener?.('change', update);
+    };
+  }, [mouseX]);
 
   // Dynamically add admin item for admin users
   const dockItems = isAdmin
@@ -53,11 +77,11 @@ export const AnimatedDock: React.FC<AnimatedDockProps> = ({
 
   return (
     <div
-      onMouseMove={(e) => mouseX.set(e.pageX)}
-      onMouseLeave={() => mouseX.set(Infinity)}
-      className={`fixed bottom-0 left-0 right-0 z-40 flex items-center justify-center px-2 py-2 sm:bottom-4 sm:left-1/2 sm:right-auto sm:-translate-x-1/2 sm:px-0 sm:py-0 ${className}`}
+      onMouseMove={enableMagnification ? (e) => mouseX.set(e.pageX) : undefined}
+      onMouseLeave={enableMagnification ? () => mouseX.set(Infinity) : undefined}
+      className={`fixed bottom-0 left-0 right-0 z-40 flex items-center justify-center px-2 py-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] sm:pb-0 sm:bottom-4 sm:left-1/2 sm:right-auto sm:-translate-x-1/2 sm:px-0 sm:py-0 ${className}`}
     >
-      <div className="flex items-center gap-1.5 sm:gap-2 px-2.5 sm:px-3 py-2 rounded-2xl bg-surface-0/95 backdrop-blur-md border border-border-default shadow-2xl shadow-black/50 max-w-[100vw] overflow-x-auto scrollbar-none">
+      <div className="flex items-center gap-1.5 sm:gap-2 px-2.5 sm:px-3 py-2 rounded-2xl bg-surface-0/95 sm:backdrop-blur-md border border-border-default shadow-2xl shadow-black/50 max-w-[calc(100vw-1rem)] overflow-x-auto sm:overflow-visible scrollbar-none">
         <div className="hidden sm:flex items-center gap-1.5 pr-2 border-r border-border-subtle shrink-0">
           <span className="text-[11px] font-mono font-bold text-foreground tracking-wider uppercase">
             VIDUR
@@ -70,6 +94,7 @@ export const AnimatedDock: React.FC<AnimatedDockProps> = ({
               key={item.id}
               item={item}
               mouseX={mouseX}
+              enableMagnification={enableMagnification}
               isActive={isItemActive(item)}
               onClick={() => navigate(item.path)}
             />
@@ -83,33 +108,48 @@ export const AnimatedDock: React.FC<AnimatedDockProps> = ({
 function DockIcon({
   item,
   mouseX,
+  enableMagnification,
   isActive,
   onClick,
 }: {
   item: DockItem;
   mouseX: any;
+  enableMagnification: boolean;
   isActive: boolean;
   onClick: () => void;
 }) {
   const ref = useRef<HTMLButtonElement>(null);
 
   const distance = useTransform(mouseX, (val: number) => {
+    if (!enableMagnification) return Infinity;
     const bounds = ref.current?.getBoundingClientRect() ?? { x: 0, width: 0 };
     return val - bounds.x - bounds.width / 2;
   });
 
-  // Smaller on mobile (36px base), larger on desktop (40px base, 56px on hover)
-  const widthSync = useTransform(distance, [-150, 0, 150], [36, 48, 36]);
+  // 40px resting base ensures accessible touch/click targets, scaling to 48px on fine-pointer hover
+  const widthSync = useTransform(distance, [-150, 0, 150], [40, 48, 40]);
   const width = useSpring(widthSync, { mass: 0.1, stiffness: 150, damping: 12 });
 
   const Icon = item.icon;
 
+  useEffect(() => {
+    const el = ref.current;
+    if (!el || enableMagnification) return;
+    el.style.width = '';
+    el.style.height = '';
+  }, [enableMagnification]);
+
   return (
     <motion.button
       ref={ref}
-      style={{ width, height: width }}
+      type="button"
+      aria-label={item.label}
+      title={item.label}
+      style={enableMagnification ? { width, height: width } : undefined}
       onClick={onClick}
       className={`relative rounded-xl flex items-center justify-center transition-colors group cursor-pointer shrink-0 ${
+        enableMagnification ? '' : 'w-10 h-10 min-w-[40px] min-h-[40px]'
+      } ${
         isActive
           ? 'bg-amber-400 text-black font-bold shadow-md shadow-amber-500/30'
           : 'bg-surface-1 border border-border-subtle text-foreground-secondary hover:text-foreground hover:bg-surface-2'

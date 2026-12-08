@@ -78,6 +78,7 @@ export const LeadDetails: React.FC = () => {
 
     // Connect to live backend database record if available
     let isMounted = true;
+    const controller = new AbortController();
     const fetchBackendLead = async () => {
       if (!currentLeadId) return;
       try {
@@ -87,11 +88,12 @@ export const LeadDetails: React.FC = () => {
           `${apiBase}/api/leads/${encodeURIComponent(currentLeadId)}`
         ];
         for (const url of backendUrls) {
+          if (!isMounted || controller.signal.aborted) break;
           try {
-            const res = await fetch(url);
+            const res = await fetch(url, { signal: controller.signal });
             if (res.ok) {
               const data = await res.json();
-              if (data?.lead && isMounted) {
+              if (data?.lead && isMounted && !controller.signal.aborted) {
                 const dbLead = data.lead;
                 setLead((prev) => {
                   const base = prev || initialLead || getLeadDetails(currentLeadId);
@@ -195,6 +197,7 @@ export const LeadDetails: React.FC = () => {
 
     return () => {
       isMounted = false;
+      controller.abort();
     };
   }, [currentLeadId]);
 

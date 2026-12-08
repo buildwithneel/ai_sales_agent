@@ -13,7 +13,7 @@ export interface NextBestActionHeroProps {
   className?: string;
 }
 
-export const NextBestAction: React.FC<NextBestActionHeroProps> = ({
+export const NextBestAction: React.FC<NextBestActionHeroProps> = React.memo(({
   data,
   onDispatchCall,
   onPreviewBrief,
@@ -41,7 +41,7 @@ export const NextBestAction: React.FC<NextBestActionHeroProps> = ({
   return (
     <SpotlightCard
       spotlightColor="rgba(205, 180, 219, 0.12)"
-      className={`border-thistle/30 p-4 sm:p-5 shadow-sm relative overflow-hidden transition-all ${className}`}
+      className={`border-thistle/30 p-4 sm:p-5 shadow-sm relative overflow-x-clip transition-all ${className}`}
     >
       {/* Left accent priority stripe */}
       <div className="absolute top-0 left-0 bottom-0 w-1 bg-thistle" />
@@ -131,4 +131,4 @@ export const NextBestAction: React.FC<NextBestActionHeroProps> = ({
       </div>
     </SpotlightCard>
   );
-};
+});

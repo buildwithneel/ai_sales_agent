@@ -1,4 +1,4 @@
-import React, { useState, useMemo, useEffect } from 'react';
+import React, { useState, useMemo, useEffect, useCallback, useRef } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { mockOpportunities } from '../data/mockOpportunities';
 import { getQueuedLeads } from '../data/leads';
@@ -99,13 +99,37 @@ export const Opportunities: React.FC = () => {
     timeframe: 'all',
   });
 
-  const handleRefresh = () => {
+  const refreshTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (refreshTimerRef.current !== null) {
+        window.clearTimeout(refreshTimerRef.current);
+        refreshTimerRef.current = null;
+      }
+    };
+  }, []);
+
+  const handleRefresh = useCallback(() => {
+    if (refreshTimerRef.current !== null) {
+      window.clearTimeout(refreshTimerRef.current);
+    }
     setIsLoading(true);
-    setTimeout(() => {
+    refreshTimerRef.current = window.setTimeout(() => {
+      refreshTimerRef.current = null;
       setIsLoading(false);
       toast.success('Opportunity Radar refreshed with live market signals.');
     }, 800);
-  };
+  }, []);
+
+  const handleSelectOpp = useCallback((o: SalesOpportunity) => {
+    setSelectedOpp(o);
+    setIsDrawerOpen(true);
+  }, []);
+
+  const handleCloseDrawer = useCallback(() => {
+    setIsDrawerOpen(false);
+  }, []);
 
   const handleExecuteAction = (opp: SalesOpportunity, actionType: string) => {
     if (actionType === 'call') {
@@ -229,10 +253,7 @@ export const Opportunities: React.FC = () => {
                     <OpportunityCard
                       key={opp.id}
                       opportunity={opp}
-                      onSelect={(o) => {
-                        setSelectedOpp(o);
-                        setIsDrawerOpen(true);
-                      }}
+                      onSelect={handleSelectOpp}
                       onExecuteAction={handleExecuteAction}
                     />
                   ))}
@@ -265,10 +286,7 @@ export const Opportunities: React.FC = () => {
                     <OpportunityCard
                       key={opp.id}
                       opportunity={opp}
-                      onSelect={(o) => {
-                        setSelectedOpp(o);
-                        setIsDrawerOpen(true);
-                      }}
+                      onSelect={handleSelectOpp}
                       onExecuteAction={handleExecuteAction}
                     />
                   ))}
@@ -283,7 +301,7 @@ export const Opportunities: React.FC = () => {
       <OpportunityDetailDrawer
         opportunity={selectedOpp}
         isOpen={isDrawerOpen}
-        onClose={() => setIsDrawerOpen(false)}
+        onClose={handleCloseDrawer}
         onUpdateState={handleUpdateState}
       />
     </div>

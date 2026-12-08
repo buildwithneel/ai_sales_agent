@@ -1,5 +1,6 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { Download, X, Smartphone, CheckCircle, Copy, Check, ExternalLink, HelpCircle } from 'lucide-react';
+import { BrandLogo } from '../ui/BrandLogo';
 
 interface BeforeInstallPromptEvent extends Event {
   prompt: () => Promise<void>;
@@ -19,6 +20,13 @@ export const PWAInstallBanner: React.FC = () => {
   const [isVisible, setIsVisible] = useState(false);
   const [showInstructions, setShowInstructions] = useState(false);
   const [copied, setCopied] = useState(false);
+  const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+    };
+  }, []);
 
   // Check standalone mode (already installed & running inside PWA)
   const isStandalone =
@@ -101,7 +109,8 @@ export const PWAInstallBanner: React.FC = () => {
     if (navigator.clipboard) {
       navigator.clipboard.writeText(window.location.href);
       setCopied(true);
-      setTimeout(() => setCopied(false), 2000);
+      if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+      copyTimerRef.current = setTimeout(() => setCopied(false), 2000);
     }
   };
 
@@ -111,11 +120,16 @@ export const PWAInstallBanner: React.FC = () => {
     <>
       {/* Floating Bottom Banner */}
       {isVisible && (
-        <div className="fixed bottom-4 left-4 right-4 md:left-auto md:right-6 md:w-96 z-50 animate-in fade-in slide-in-from-bottom duration-300">
+        <div className="fixed bottom-20 sm:bottom-4 left-4 right-4 md:left-auto md:right-6 md:w-96 z-50 animate-in fade-in slide-in-from-bottom duration-300">
           <div className="bg-surface-elevated/95 backdrop-blur-md border border-primary/30 rounded-xl p-3.5 shadow-2xl flex items-center justify-between gap-3">
             <div className="flex items-center gap-3 min-w-0">
               <div className="w-10 h-10 rounded-lg bg-white/90 border border-primary/30 flex items-center justify-center shrink-0 p-1">
-                <img src="/logo-icon.png" alt="Vidur App" className="w-full h-full object-contain" />
+                <BrandLogo
+                  variant="icon"
+                  alt="Vidur App"
+                  pictureClassName="inline-flex items-center justify-center w-full h-full"
+                  className="w-full h-full object-contain"
+                />
               </div>
               <div className="min-w-0">
                 <h4 className="text-xs font-semibold text-foreground truncate">Install Vidur Mobile</h4>
@@ -152,7 +166,12 @@ export const PWAInstallBanner: React.FC = () => {
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-2.5">
                 <div className="w-9 h-9 rounded-xl bg-white/90 border border-primary/30 flex items-center justify-center p-1">
-                  <img src="/logo-icon.png" alt="Vidur App" className="w-full h-full object-contain" />
+                  <BrandLogo
+                    variant="icon"
+                    alt="Vidur App"
+                    pictureClassName="inline-flex items-center justify-center w-full h-full"
+                    className="w-full h-full object-contain"
+                  />
                 </div>
                 <div>
                   <h3 className="text-sm font-bold text-foreground">Install Vidur OS App</h3>

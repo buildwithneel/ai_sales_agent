@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import { clsx } from 'clsx';
 import { twMerge } from 'tailwind-merge';
 import { Bot, Building2, User } from 'lucide-react';
@@ -11,6 +11,12 @@ export interface AvatarProps {
   className?: string;
 }
 
+const SIZE_PIXELS: Record<'sm' | 'md' | 'lg', number> = {
+  sm: 28,
+  md: 36,
+  lg: 48,
+};
+
 export const Avatar: React.FC<AvatarProps> = ({
   name,
   src,
@@ -18,11 +24,18 @@ export const Avatar: React.FC<AvatarProps> = ({
   type = 'user',
   className,
 }) => {
+  const [imgFailed, setImgFailed] = useState(false);
+
+  useEffect(() => {
+    setImgFailed(false);
+  }, [src]);
+
   const sizeClasses = {
     sm: 'w-7 h-7 text-xs',
     md: 'w-9 h-9 text-sm',
     lg: 'w-12 h-12 text-base',
   };
+  const px = SIZE_PIXELS[size];
 
   const getInitials = (str?: string) => {
     if (!str) return '?';
@@ -53,6 +66,8 @@ export const Avatar: React.FC<AvatarProps> = ({
     );
   }
 
+  const showImg = Boolean(src) && !imgFailed;
+
   if (type === 'company') {
     return (
       <div
@@ -64,8 +79,17 @@ export const Avatar: React.FC<AvatarProps> = ({
           )
         )}
       >
-        {src ? (
-          <img src={src} alt={name || 'Company'} className="w-full h-full object-cover rounded-md" />
+        {showImg ? (
+          <img
+            src={src}
+            alt={name || 'Company'}
+            width={px}
+            height={px}
+            loading="lazy"
+            decoding="async"
+            onError={() => setImgFailed(true)}
+            className="w-full h-full object-cover rounded-md"
+          />
         ) : name ? (
           <span>{getInitials(name)}</span>
         ) : (
@@ -85,8 +109,17 @@ export const Avatar: React.FC<AvatarProps> = ({
         )
       )}
     >
-      {src ? (
-        <img src={src} alt={name || 'User'} className="w-full h-full object-cover rounded-full" />
+      {showImg ? (
+        <img
+          src={src}
+          alt={name || 'User'}
+          width={px}
+          height={px}
+          loading="lazy"
+          decoding="async"
+          onError={() => setImgFailed(true)}
+          className="w-full h-full object-cover rounded-full"
+        />
       ) : name ? (
         <span>{getInitials(name)}</span>
       ) : (

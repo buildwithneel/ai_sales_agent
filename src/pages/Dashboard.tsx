@@ -1,4 +1,4 @@
-import React, { useState, useMemo, useEffect, useCallback } from 'react';
+import React, { useState, useMemo, useEffect, useCallback, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   DashboardData,
@@ -189,13 +189,27 @@ export const Dashboard: React.FC = () => {
   const [viewState, setViewState] = useState<'normal' | 'loading' | 'empty' | 'error'>('normal');
   const [rightFeedTab, setRightFeedTab] = useState<'signals' | 'activity'>('signals');
   const [liveSignals, setLiveSignals] = useState<BuyingSignalItem[]>([]);
+  const activeAbortRef = useRef<AbortController | null>(null);
+  const loadedWorkspaceKeyRef = useRef<string | null>(null);
 
-  const loadWorkspaceData = useCallback(async () => {
+  const defaultDivisionLabel = t.businessRegistration?.activeWorkspace || 'Active Workspace';
+
+  const loadWorkspaceData = useCallback(async (force = false) => {
     if (!activeBusiness || !token) return;
+
+    const workspaceKey = `${token}:${activeBusiness.id}:${activeBusiness.analysis_status}`;
+    if (!force && loadedWorkspaceKeyRef.current === workspaceKey) {
+      return;
+    }
+
+    activeAbortRef.current?.abort();
+    const controller = new AbortController();
+    activeAbortRef.current = controller;
+    const { signal } = controller;
 
     const base = buildEmptyDashboard(
       activeBusiness.name,
-      activeBusiness.industry || t.businessRegistration?.activeWorkspace || 'Active Workspace',
+      activeBusiness.industry || defaultDivisionLabel,
       activeBusiness.description || activeBusiness.location || ''
     );
 
@@ -204,18 +218,40 @@ export const Dashboard: React.FC = () => {
     };
 
     try {
-      const [leadsRes, metricsRes, latestCallRes] = await Promise.all([
+      const [leadsSettled, metricsSettled, latestCallSettled] = await Promise.allSettled([
         fetch(
           `${API_BASE}/api/leads?business_id=${encodeURIComponent(activeBusiness.id)}&page=1&page_size=50`,
-          { headers }
+          { headers, signal }
         ),
-        fetch(`${API_BASE}/api/analytics/metrics?date_range=30d`, { headers }),
-        fetch(`${API_BASE}/api/calls/latest`, { headers }),
+        fetch(`${API_BASE}/api/analytics/metrics?date_range=30d`, { headers, signal }),
+        fetch(`${API_BASE}/api/calls/latest`, { headers, signal }),
       ]);
+      if (signal.aborted) return;
+
+      const leadsRes = leadsSettled.status === 'fulfilled' ? leadsSettled.value : null;
+      const metricsRes = metricsSettled.status === 'fulfilled' ? metricsSettled.value : null;
+      const latestCallRes = latestCallSettled.status === 'fulfilled' ? latestCallSettled.value : null;
+
+      const leadsOk = Boolean(leadsRes && leadsRes.ok);
+      const metricsOk = Boolean(metricsRes && metricsRes.ok);
+
+      // Surface error state if both primary workspace endpoints failed (HTTP >= 400 or network error)
+      if (!leadsOk && !metricsOk) {
+        setLiveSignals([]);
+        setData(base);
+        setViewState('error');
+        return;
+      }
+
+      const [leadsJson, mJson, callJson] = await Promise.all([
+        leadsOk && leadsRes ? leadsRes.json().catch(() => null) : Promise.resolve(null),
+        metricsOk && metricsRes ? metricsRes.json().catch(() => null) : Promise.resolve(null),
+        latestCallRes && latestCallRes.ok ? latestCallRes.json().catch(() => null) : Promise.resolve(null),
+      ]);
+      if (signal.aborted) return;
 
       let opportunities: Opportunity[] = [];
-      if (leadsRes.ok) {
-        const leadsJson = await leadsRes.json();
+      if (leadsJson) {
         const items: BackendLead[] = Array.isArray(leadsJson?.items) ? leadsJson.items : [];
         opportunities = items.map(mapLeadToOpportunity);
       }
@@ -229,15 +265,13 @@ export const Dashboard: React.FC = () => {
         timestamp: opp.signalSource.discoveredAt,
         impactScore: opp.intentScore,
       }));
-      setLiveSignals(signalsFromLeads);
 
-      if (metricsRes.ok) {
-        const mJson = await metricsRes.json();
-        const discovered = Number(mJson?.discoveredCount ?? opportunities.length);
-        const contacted = Number(mJson?.contactedCount ?? 0);
-        const interested = Number(mJson?.interestedCount ?? 0);
-        const converted = Number(mJson?.convertedCount ?? 0);
-        const totalCalls = Number(mJson?.callPerformance?.totalCalls ?? 0);
+      if (mJson) {
+        const discovered = Number(mJson?.discoveredCount ?? opportunities.length) || 0;
+        const contacted = Number(mJson?.contactedCount ?? 0) || 0;
+        const interested = Number(mJson?.interestedCount ?? 0) || 0;
+        const converted = Number(mJson?.convertedCount ?? 0) || 0;
+        const totalCalls = Number(mJson?.callPerformance?.totalCalls ?? 0) || 0;
         const highIntent = opportunities.filter((o) => o.intentScore >= 80).length;
 
         base.metrics = [
@@ -277,13 +311,17 @@ export const Dashboard: React.FC = () => {
         ];
 
         if (Array.isArray(mJson?.funnelStages) && mJson.funnelStages.length > 0) {
-          base.funnelStages = mJson.funnelStages.map((s: any, idx: number) => ({
-            id: `f-${idx + 1}`,
-            name: s.label || s.stage || `Stage ${idx + 1}`,
-            count: Number(s.count ?? 0),
-            conversionRate: `${s.conversionRate ?? 0}%`,
-            value: `${s.count ?? 0} accounts`,
-          }));
+          base.funnelStages = mJson.funnelStages.map((s: any, idx: number) => {
+            const countVal = Number(s.count ?? 0);
+            const safeCount = Number.isFinite(countVal) ? countVal : 0;
+            return {
+              id: `f-${idx + 1}`,
+              name: s.label || s.stage || `Stage ${idx + 1}`,
+              count: safeCount,
+              conversionRate: `${s.conversionRate ?? 0}%`,
+              value: `${safeCount} accounts`,
+            };
+          });
         } else {
           base.funnelStages = [
             { id: 'f-1', name: 'Discovered', count: discovered, conversionRate: '100%', value: `${discovered} accounts` },
@@ -292,6 +330,13 @@ export const Dashboard: React.FC = () => {
             { id: 'f-4', name: 'Converted', count: converted, conversionRate: interested ? `${Math.round((converted / interested) * 100)}%` : '0%', value: `${converted} meetings` },
           ];
         }
+      } else if (opportunities.length > 0) {
+        // Preserve lead-derived counts if /api/analytics/metrics failed while /api/leads succeeded
+        const highIntent = opportunities.filter((o) => o.intentScore >= 80).length;
+        base.metrics[0].value = String(opportunities.length);
+        base.metrics[0].trend = 'up';
+        base.metrics[1].value = String(highIntent);
+        base.metrics[1].trend = highIntent > 0 ? 'up' : 'neutral';
       }
 
       if (opportunities.length > 0) {
@@ -314,11 +359,8 @@ export const Dashboard: React.FC = () => {
         };
       }
 
-      if (latestCallRes.ok) {
-        const callJson = await latestCallRes.json();
-        if (callJson?.call && callJson.call.companyName) {
-          base.recentAICall = callJson.call;
-        }
+      if (callJson?.call && callJson.call.companyName) {
+        base.recentAICall = callJson.call;
       }
 
       base.priorityOpportunities = opportunities;
@@ -333,17 +375,37 @@ export const Dashboard: React.FC = () => {
         },
       ];
 
+      loadedWorkspaceKeyRef.current = workspaceKey;
+      setViewState('normal');
+      setLiveSignals(signalsFromLeads);
       setData(base);
-    } catch {
+    } catch (err: unknown) {
+      if (signal.aborted || (err instanceof DOMException && err.name === 'AbortError')) {
+        return;
+      }
+      setLiveSignals([]);
       setData(base);
+      setViewState('error');
     }
-  }, [activeBusiness, token, t]);
+  }, [activeBusiness, token, defaultDivisionLabel]);
 
   useEffect(() => {
-    if (activeBusiness && token) {
-      loadWorkspaceData();
-    }
+    if (!activeBusiness || !token) return;
+    loadWorkspaceData();
+    return () => {
+      activeAbortRef.current?.abort();
+      loadedWorkspaceKeyRef.current = null;
+    };
   }, [activeBusiness, token, loadWorkspaceData]);
+
+  const handleNavigateDiscover = useCallback(() => navigate('/leads/discover'), [navigate]);
+  const handleNavigateOnboarding = useCallback(() => navigate('/business/onboarding'), [navigate]);
+  const handleNavigateCalls = useCallback(() => navigate('/calls'), [navigate]);
+  const handlePreviewBrief = useCallback((id: string) => navigate(`/leads/${id}`), [navigate]);
+  const handleRetryLoad = useCallback(() => {
+    setViewState('normal');
+    loadWorkspaceData(true);
+  }, [loadWorkspaceData]);
 
   const filterCounts = useMemo(() => {
     return {
@@ -401,7 +463,7 @@ export const Dashboard: React.FC = () => {
             'Register your business profile so Vidur can analyze your market, build your Ideal Customer Profile, and unlock your live sales dashboard.'
           }
           actionLabel={t.businessRegistration?.noBusinessCta || 'Register Your Business'}
-          onAction={() => navigate('/business/onboarding')}
+          onAction={handleNavigateOnboarding}
         />
       </div>
     );
@@ -411,12 +473,12 @@ export const Dashboard: React.FC = () => {
     <div className="space-y-6 select-none pb-8">
       <DashboardHeader
         workspaceName={activeBusiness.name}
-        division={activeBusiness.industry || t.businessRegistration?.activeWorkspace || 'Active Workspace'}
+        division={activeBusiness.industry || defaultDivisionLabel}
         shiftBriefing={activeBusiness.description || activeBusiness.location || ''}
         activeFilter={activeFilter}
         onFilterChange={setActiveFilter}
         counts={filterCounts}
-        onInstantScan={() => navigate('/leads/discover')}
+        onInstantScan={handleNavigateDiscover}
         isScanning={false}
       />
 
@@ -432,10 +494,7 @@ export const Dashboard: React.FC = () => {
         <ErrorState
           title="Telemetry Stream Unavailable"
           message="Could not load live pipeline metrics."
-          onRetry={() => {
-            setViewState('normal');
-            loadWorkspaceData();
-          }}
+          onRetry={handleRetryLoad}
         />
       )}
 
@@ -453,7 +512,7 @@ export const Dashboard: React.FC = () => {
                 <Button
                   variant="primary"
                   size="sm"
-                  onClick={() => navigate('/leads/discover')}
+                  onClick={handleNavigateDiscover}
                   leftIcon={<Compass className="w-3.5 h-3.5" />}
                 >
                   {t.navigation?.discoverSignals || 'Discover Leads'}
@@ -465,8 +524,8 @@ export const Dashboard: React.FC = () => {
           {data.priorityOpportunities.length > 0 && (
             <NextBestAction
               data={data.nextBestAction}
-              onDispatchCall={() => navigate('/calls')}
-              onPreviewBrief={(id) => navigate(`/leads/${id}`)}
+              onDispatchCall={handleNavigateCalls}
+              onPreviewBrief={handlePreviewBrief}
             />
           )}
 
@@ -474,7 +533,7 @@ export const Dashboard: React.FC = () => {
             <div className="lg:col-span-8 space-y-6">
               <PriorityOpportunities
                 opportunities={displayedOpportunities}
-                onCallOpportunity={() => navigate('/calls')}
+                onCallOpportunity={handleNavigateCalls}
                 activeFilter={activeFilter}
                 onFilterChange={setActiveFilter}
                 totalCounts={filterCounts}

@@ -1,4 +1,4 @@
-import React, { useState, useMemo, useCallback, useEffect, useRef } from 'react';
+import React, { useState, useMemo, useCallback, useEffect, useRef, useDeferredValue } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { toast } from 'sonner';
 import {
@@ -125,6 +125,9 @@ function matchesCompanySize(
   });
 }
 
+const INITIAL_VISIBLE_LEADS = 30;
+const LOAD_MORE_LEADS_STEP = 30;
+
 export const LeadDiscovery: React.FC = () => {
   const navigate = useNavigate();
 
@@ -148,35 +151,54 @@ export const LeadDiscovery: React.FC = () => {
   const [segmentDescriptionInput, setSegmentDescriptionInput] = useState('');
   const [activeSegmentApplied, setActiveSegmentApplied] = useState<SavedSegment | null>(null);
   const [isExportMenuOpen, setIsExportMenuOpen] = useState(false);
+  const [visibleStreamCount, setVisibleStreamCount] = useState(INITIAL_VISIBLE_LEADS);
 
-  // Debounced auto-discovery ref
+  // Debounced auto-discovery & abort refs
   const debounceTimerRef = useRef<NodeJS.Timeout | null>(null);
+  const discoverAbortRef = useRef<AbortController | null>(null);
+  const mountFetchAbortRef = useRef<AbortController | null>(null);
+  const lastAutoScannedQueryRef = useRef<string>('');
 
   const refreshLeads = useCallback(() => {
-    dataBackboneService.getLeads().then((leads) => {
-      if (leads && leads.length > 0) {
-        setLeadsList(leads);
-      }
-    });
+    mountFetchAbortRef.current?.abort();
+    const controller = new AbortController();
+    mountFetchAbortRef.current = controller;
+    dataBackboneService
+      .getLeads({ signal: controller.signal })
+      .then((leads) => {
+        if (!controller.signal.aborted && leads && leads.length > 0) {
+          setLeadsList(leads);
+        }
+      })
+      .catch(() => {});
   }, []);
 
   // Sync leads & saved segments on mount
   useEffect(() => {
-    let isMounted = true;
-    dataBackboneService.getLeads().then((leads) => {
-      if (isMounted && leads && leads.length > 0) {
-        setLeadsList(leads);
-      }
-    });
+    const controller = new AbortController();
+    mountFetchAbortRef.current = controller;
+    dataBackboneService
+      .getLeads({ signal: controller.signal })
+      .then((leads) => {
+        if (!controller.signal.aborted && leads && leads.length > 0) {
+          setLeadsList(leads);
+        }
+      })
+      .catch(() => {});
 
-    dataBackboneService.getSegments().then((segments) => {
-      if (isMounted && segments) {
-        setSavedSegments(segments);
-      }
-    });
+    dataBackboneService
+      .getSegments({ signal: controller.signal })
+      .then((segments) => {
+        if (!controller.signal.aborted && segments) {
+          setSavedSegments(segments);
+        }
+      })
+      .catch(() => {});
 
     return () => {
-      isMounted = false;
+      controller.abort();
+      mountFetchAbortRef.current?.abort();
+      discoverAbortRef.current?.abort();
     };
   }, []);
 
@@ -197,17 +219,21 @@ export const LeadDiscovery: React.FC = () => {
   }, [filters]);
 
   // Handle filter changes
-  const handleFilterUpdate = (updates: Partial<DiscoveryFilterState>) => {
+  const handleFilterUpdate = useCallback((updates: Partial<DiscoveryFilterState>) => {
     setFilters((prev) => ({ ...prev, ...updates }));
     setActiveSegmentApplied(null); // Custom changes detach from saved segment badge
-  };
+  }, []);
 
-  const handleClearAllFilters = () => {
+  const handleClearAllFilters = useCallback(() => {
     setFilters(initialFilters);
     setActiveSegmentApplied(null);
-  };
+  }, []);
 
-  const handleRemoveFilter = (key: keyof DiscoveryFilterState, value?: string) => {
+  const handleOpenFilterDrawer = useCallback(() => {
+    setIsFilterDrawerOpen(true);
+  }, []);
+
+  const handleRemoveFilter = useCallback((key: keyof DiscoveryFilterState, value?: string) => {
     setFilters((prev) => {
       if (key === 'query') return { ...prev, query: '' };
       if (key === 'intentLevel') return { ...prev, intentLevel: 'all' };
@@ -237,25 +263,44 @@ export const LeadDiscovery: React.FC = () => {
       }
       return prev;
     });
-  };
+  }, []);
+
+  const filtersQueryRef = useRef(filters.query);
+  filtersQueryRef.current = filters.query;
+  const leadsListRef = useRef(leadsList);
+  leadsListRef.current = leadsList;
 
   // Autonomous Lead Discovery Scan
-  const triggerScan = useCallback(async (explicitQuery?: string) => {
-    const queryToScan = explicitQuery !== undefined ? explicitQuery : filters.query;
+  const triggerScan = useCallback(async (explicitQuery?: unknown) => {
+    if (debounceTimerRef.current) {
+      clearTimeout(debounceTimerRef.current);
+      debounceTimerRef.current = null;
+    }
+    const queryToScan =
+      typeof explicitQuery === 'string' ? explicitQuery : filtersQueryRef.current;
     const trimmed = queryToScan.trim();
     if (!trimmed) {
       toast.error('Please enter a company, product requirement, or website to discover.');
       return;
     }
 
+    discoverAbortRef.current?.abort();
+    const controller = new AbortController();
+    discoverAbortRef.current = controller;
+    lastAutoScannedQueryRef.current = trimmed;
+
     setIsScanning(true);
     setIsError(false);
 
     try {
-      const discovered = await leadDiscoveryService.discoverLeads({
-        query: trimmed,
-        limit: 6,
-      });
+      const discovered = await leadDiscoveryService.discoverLeads(
+        {
+          query: trimmed,
+          limit: 6,
+        },
+        controller.signal
+      );
+      if (controller.signal.aborted) return;
 
       if (discovered && discovered.length > 0) {
         setLeadsList((prev) => {
@@ -284,20 +329,29 @@ export const LeadDiscovery: React.FC = () => {
         toast.info('No leads found for this query. Try different keywords.', { duration: 3000 });
       }
     } catch (err: any) {
+      if (controller.signal.aborted || (err instanceof DOMException && err.name === 'AbortError')) {
+        return;
+      }
       console.error('Lead discovery scan error:', err);
       setIsError(true);
       toast.error('Discovery scan interrupted', {
         description: err?.message || 'Unable to reach discovery pipeline.',
       });
     } finally {
-      setIsScanning(false);
+      if (discoverAbortRef.current === controller) {
+        discoverAbortRef.current = null;
+        setIsScanning(false);
+      }
     }
-  }, [filters.query]);
+  }, []);
 
   // Animation complete callback — no-op now, API response controls scanning state
-  const handleScanComplete = () => {};
+  const handleScanComplete = useCallback(() => {}, []);
 
-  // Debounced Auto-Discovery on input change
+  const triggerScanRef = useRef(triggerScan);
+  triggerScanRef.current = triggerScan;
+
+  // Debounced Auto-Discovery on input change (cancels stale scans cleanly)
   useEffect(() => {
     if (debounceTimerRef.current) {
       clearTimeout(debounceTimerRef.current);
@@ -306,66 +360,86 @@ export const LeadDiscovery: React.FC = () => {
 
     const trimmedQuery = filters.query.trim();
 
-    // Auto-discover if user has typed a meaningful query (3+ chars)
-    if (trimmedQuery.length >= 3 && !isScanning) {
+    if (trimmedQuery.length < 3) {
+      discoverAbortRef.current?.abort();
+      lastAutoScannedQueryRef.current = '';
+      return;
+    }
+
+    if (trimmedQuery !== lastAutoScannedQueryRef.current) {
       debounceTimerRef.current = setTimeout(() => {
-        triggerScan(trimmedQuery);
+        triggerScanRef.current(trimmedQuery);
       }, 800);
     }
 
     return () => {
       if (debounceTimerRef.current) {
         clearTimeout(debounceTimerRef.current);
+        debounceTimerRef.current = null;
       }
     };
   }, [filters.query]);
 
+  // Pre-compute lowercase searchable strings once per leadsList update rather than on every keystroke
+  const searchableLeadTextById = useMemo(() => {
+    const index = new Map<string, string>();
+    for (const lead of leadsList) {
+      const text = [
+        lead.companyName,
+        lead.requirement,
+        lead.detailedPain || '',
+        lead.industry,
+        lead.location,
+        lead.whyNow || '',
+        lead.suggestedOpeningHook || '',
+        lead.decisionMakerContact?.name || '',
+        lead.decisionMakerContact?.role || '',
+        lead.source?.platform || '',
+        lead.source?.originalRequirement || '',
+        ...lead.buyingSignals.map((s) => `${s.type} ${s.description}`),
+        ...(lead.scoreReasons || []),
+      ]
+        .join(' ')
+        .toLowerCase();
+      index.set(lead.id, text);
+    }
+    return index;
+  }, [leadsList]);
+
+  const deferredQuery = useDeferredValue(filters.query);
+
   // Combinable AND-Logic Filtering across all dimensions
   const filteredLeads = useMemo(() => {
+    const rawQ = deferredQuery.toLowerCase().trim();
+    const cleanTokens = rawQ
+      ? rawQ
+          .replace(/[^a-z0-9\s]/g, ' ')
+          .split(/\s+/)
+          .filter(
+            (t) =>
+              t.length > 1 &&
+              !['and', 'or', 'for', 'the', 'in', 'with', 'to', 'of', 'by', 'an', 'at'].includes(t)
+          )
+      : [];
+
     return leadsList
       .filter((lead: DiscoveredLead) => {
         // 1. Text Query Filter
-        if (filters.query.trim()) {
-          const rawQ = filters.query.toLowerCase().trim();
-          const searchableFields = [
-            lead.companyName,
-            lead.requirement,
-            lead.detailedPain || '',
-            lead.industry,
-            lead.location,
-            lead.whyNow || '',
-            lead.suggestedOpeningHook || '',
-            lead.decisionMakerContact?.name || '',
-            lead.decisionMakerContact?.role || '',
-            lead.source?.platform || '',
-            lead.source?.originalRequirement || '',
-            ...lead.buyingSignals.map((s) => `${s.type} ${s.description}`),
-            ...(lead.scoreReasons || []),
-          ].join(' ').toLowerCase();
+        if (rawQ) {
+          const searchableFields = searchableLeadTextById.get(lead.id) || '';
 
           // A. Exact phrase match
           let matchesQuery = searchableFields.includes(rawQ);
 
           // B. Smart token / multi-keyword match
-          if (!matchesQuery) {
-            const cleanTokens = rawQ
-              .replace(/[^a-z0-9\s]/g, ' ')
-              .split(/\s+/)
-              .filter(
-                (t) =>
-                  t.length > 1 &&
-                  !['and', 'or', 'for', 'the', 'in', 'with', 'to', 'of', 'by', 'an', 'at'].includes(t)
-              );
-
-            if (cleanTokens.length > 0) {
-              const allTokensMatch = cleanTokens.every((token) => searchableFields.includes(token));
-              if (allTokensMatch) {
+          if (!matchesQuery && cleanTokens.length > 0) {
+            const allTokensMatch = cleanTokens.every((token) => searchableFields.includes(token));
+            if (allTokensMatch) {
+              matchesQuery = true;
+            } else if (cleanTokens.length >= 2) {
+              const matchingTokenCount = cleanTokens.filter((token) => searchableFields.includes(token)).length;
+              if (matchingTokenCount >= Math.min(2, cleanTokens.length)) {
                 matchesQuery = true;
-              } else if (cleanTokens.length >= 2) {
-                const matchingTokenCount = cleanTokens.filter((token) => searchableFields.includes(token)).length;
-                if (matchingTokenCount >= Math.min(2, cleanTokens.length)) {
-                  matchesQuery = true;
-                }
               }
             }
           }
@@ -451,7 +525,30 @@ export const LeadDiscovery: React.FC = () => {
         }
         return 0;
       });
-  }, [leadsList, filters]);
+  }, [
+    leadsList,
+    searchableLeadTextById,
+    deferredQuery,
+    filters.intentLevel,
+    filters.freshness,
+    filters.industries,
+    filters.companySizes,
+    filters.companySize,
+    filters.sources,
+    filters.locations,
+    filters.signalTypes,
+    filters.sortBy,
+  ]);
+
+  // Reset pagination window whenever filters or activeTab change
+  useEffect(() => {
+    setVisibleStreamCount(INITIAL_VISIBLE_LEADS);
+  }, [filters, activeTab]);
+
+  const visibleStreamLeads = useMemo(
+    () => filteredLeads.slice(0, visibleStreamCount),
+    [filteredLeads, visibleStreamCount]
+  );
 
   // Split into Priority Opportunities (Tier 1: Intent >= 85)
   const priorityLeads = useMemo(() => {
@@ -466,19 +563,26 @@ export const LeadDiscovery: React.FC = () => {
   }, [filteredLeads]);
 
   const feedbackTimeoutRef = React.useRef<NodeJS.Timeout | null>(null);
+  const isMountedRef = React.useRef(true);
+  const [isExporting, setIsExporting] = useState(false);
 
-  const showFeedback = (message: string) => {
+  const showFeedback = useCallback((message: string) => {
+    if (!isMountedRef.current) return;
     if (feedbackTimeoutRef.current) {
       clearTimeout(feedbackTimeoutRef.current);
     }
     setActiveFeedback(message);
     feedbackTimeoutRef.current = setTimeout(() => {
-      setActiveFeedback(null);
+      if (isMountedRef.current) {
+        setActiveFeedback(null);
+      }
     }, 4000);
-  };
+  }, []);
 
   useEffect(() => {
+    isMountedRef.current = true;
     return () => {
+      isMountedRef.current = false;
       if (feedbackTimeoutRef.current) {
         clearTimeout(feedbackTimeoutRef.current);
       }
@@ -486,13 +590,13 @@ export const LeadDiscovery: React.FC = () => {
   }, []);
 
   // Actions
-  const handleInitiateCall = (lead: DiscoveredLead) => {
+  const handleInitiateCall = useCallback((lead: DiscoveredLead) => {
     registerDiscoveredLead(lead);
     addLeadToQueue(lead.id);
     navigate(`/calls/call-${lead.id}?leadId=${lead.id}`);
-  };
+  }, [navigate]);
 
-  const handleAddToPipeline = (lead: DiscoveredLead) => {
+  const handleAddToPipeline = useCallback((lead: DiscoveredLead) => {
     registerDiscoveredLead(lead);
     addLeadToQueue(lead.id);
     dataBackboneService.createLead(lead).catch(() => {});
@@ -505,17 +609,17 @@ export const LeadDiscovery: React.FC = () => {
       description: 'This lead is now visible in Opportunities & Action Center.',
       duration: 3000,
     });
-  };
+  }, [showFeedback]);
 
-  const handleCallFromCard = (leadId: string) => {
+  const handleCallFromCard = useCallback((leadId: string) => {
     const targetLead =
-      leadsList.find((l) => l.id === leadId) ||
+      leadsListRef.current.find((l) => l.id === leadId) ||
       getDiscoveredLeads().find((l) => l.id === leadId) ||
       mockDiscoveredLeads.find((l) => l.id === leadId);
     if (targetLead) {
       handleInitiateCall(targetLead);
     }
-  };
+  }, [handleInitiateCall]);
 
   // Segment creation & management
   const handleOpenSaveSegmentModal = () => {
@@ -578,30 +682,50 @@ export const LeadDiscovery: React.FC = () => {
   };
 
   // Bulk Export Functions
-  const handleExportCSV = () => {
+  const handleExportCSV = async () => {
+    if (isExporting) return;
     if (filteredLeads.length === 0) {
       showFeedback('No matching leads available to export.');
       return;
     }
     setIsExportMenuOpen(false);
+    setIsExporting(true);
     const filename = activeSegmentApplied
       ? `${activeSegmentApplied.name.toLowerCase().replace(/[^a-z0-9]/g, '_')}_leads.csv`
       : `vidur_leads_${filteredLeads.length}_export.csv`;
-    exportToCSV(filteredLeads, filename);
-    showFeedback(`Exported ${filteredLeads.length} leads to CSV.`);
+    try {
+      await exportToCSV(filteredLeads, filename);
+      showFeedback(`Exported ${filteredLeads.length} leads to CSV.`);
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Failed to export leads to CSV.');
+    } finally {
+      if (isMountedRef.current) {
+        setIsExporting(false);
+      }
+    }
   };
 
-  const handleExportXLSX = () => {
+  const handleExportXLSX = async () => {
+    if (isExporting) return;
     if (filteredLeads.length === 0) {
       showFeedback('No matching leads available to export.');
       return;
     }
     setIsExportMenuOpen(false);
+    setIsExporting(true);
     const filename = activeSegmentApplied
       ? `${activeSegmentApplied.name.toLowerCase().replace(/[^a-z0-9]/g, '_')}_leads.xlsx`
       : `vidur_leads_${filteredLeads.length}_export.xlsx`;
-    exportToXLSX(filteredLeads, filename);
-    showFeedback(`Exported ${filteredLeads.length} leads to Excel (.xlsx).`);
+    try {
+      await exportToXLSX(filteredLeads, filename);
+      showFeedback(`Exported ${filteredLeads.length} leads to Excel (.xlsx).`);
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Failed to export leads to Excel (.xlsx).');
+    } finally {
+      if (isMountedRef.current) {
+        setIsExporting(false);
+      }
+    }
   };
 
   return (
@@ -671,7 +795,7 @@ export const LeadDiscovery: React.FC = () => {
           </div>
 
           {/* Action Buttons: Import Leads, Save Segment & Export Dropdown */}
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             {/* Import Leads (HubSpot CRM & CSV Ingestion) */}
             <Button
               variant="secondary"
@@ -701,9 +825,10 @@ export const LeadDiscovery: React.FC = () => {
                 size="sm"
                 leftIcon={<Download className="w-3.5 h-3.5 text-foreground-secondary" />}
                 onClick={() => setIsExportMenuOpen((prev) => !prev)}
+                disabled={isExporting}
                 title="Export filtered leads"
               >
-                Export ({filteredLeads.length})
+                {isExporting ? 'Exporting...' : `Export (${filteredLeads.length})`}
               </Button>
 
               {isExportMenuOpen && (
@@ -752,7 +877,7 @@ export const LeadDiscovery: React.FC = () => {
             <DiscoveryControls
               filters={filters}
               onFilterChange={handleFilterUpdate}
-              onOpenFilterDrawer={() => setIsFilterDrawerOpen(true)}
+              onOpenFilterDrawer={handleOpenFilterDrawer}
               activeFilterCount={activeFilterCount}
               onDiscover={triggerScan}
               isDiscovering={isScanning}
@@ -846,7 +971,7 @@ export const LeadDiscovery: React.FC = () => {
                       </div>
 
                       <div className="space-y-2">
-                        {filteredLeads.map((lead: DiscoveredLead) => (
+                        {visibleStreamLeads.map((lead: DiscoveredLead) => (
                           <LeadResultRow
                             key={lead.id}
                             lead={lead}
@@ -855,6 +980,22 @@ export const LeadDiscovery: React.FC = () => {
                           />
                         ))}
                       </div>
+
+                      {filteredLeads.length > visibleStreamLeads.length && (
+                        <div className="pt-2 flex items-center justify-center gap-3">
+                          <Button
+                            variant="secondary"
+                            size="sm"
+                            onClick={() =>
+                              setVisibleStreamCount((prev) =>
+                                Math.min(filteredLeads.length, prev + LOAD_MORE_LEADS_STEP)
+                              )
+                            }
+                          >
+                            Show More Leads ({filteredLeads.length - visibleStreamLeads.length} remaining)
+                          </Button>
+                        </div>
+                      )}
                     </div>
                   </div>
                 )}

@@ -26,6 +26,7 @@ import { Tooltip } from '../ui/Tooltip';
 import { mockUser } from '../../services/mockShellData';
 import { useAuth } from '../../context/AuthContext';
 import { useI18n } from '../../i18n/i18nContext';
+import { BrandLogo } from '../ui/BrandLogo';
 
 export interface SidebarProps {
   isCollapsed?: boolean;
@@ -54,16 +55,19 @@ export const Sidebar: React.FC<SidebarProps> = ({
           title="Vidur - AI Sales Agent"
         >
           {isCollapsed ? (
-            <img
-              src="/logo-icon.png"
+            <BrandLogo
+              variant="icon"
+              eager
               alt="Vidur"
               className="w-8 h-8 object-contain shrink-0 transition-transform group-hover:scale-105"
             />
           ) : (
-            <img
-              src="/logo.png"
-              alt="Vidur AI Sales Agent"
-              className="h-9 w-auto max-w-[168px] object-contain dark:bg-white/95 dark:px-2 dark:py-0.5 dark:rounded-lg transition-transform group-hover:scale-[1.02]"
+            <BrandLogo
+              variant="full"
+              eager
+              sizes="168px"
+              pictureClassName="inline-flex items-center shrink-0 dark:bg-white/95 dark:px-2 dark:py-0.5 dark:rounded-lg transition-transform group-hover:scale-[1.02]"
+              className="h-9 w-auto max-w-[168px] object-contain"
             />
           )}
         </NavLink>

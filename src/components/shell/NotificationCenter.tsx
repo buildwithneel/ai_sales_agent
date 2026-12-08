@@ -73,7 +73,7 @@ export const NotificationCenter: React.FC = () => {
               animate={{ opacity: 1, y: 0, scale: 1 }}
               exit={{ opacity: 0, y: 6, scale: 0.98 }}
               transition={{ duration: 0.15 }}
-              className="absolute right-0 top-full mt-2 z-50 w-84 sm:w-96 bg-surface border border-border-strong rounded-xl shadow-2xl overflow-hidden"
+              className="fixed left-3 right-3 top-16 sm:absolute sm:left-auto sm:right-0 sm:top-full sm:mt-2 z-50 sm:w-96 bg-surface border border-border-strong rounded-xl shadow-2xl overflow-hidden"
             >
               {/* Header */}
               <div className="p-3.5 border-b border-border-subtle bg-surface-1 space-y-2">
@@ -124,7 +124,7 @@ export const NotificationCenter: React.FC = () => {
               </div>
 
               {/* List */}
-              <div className="max-h-84 overflow-y-auto divide-y divide-border-subtle">
+              <div className="max-h-[21rem] overflow-y-auto divide-y divide-border-subtle">
                 {displayedNotifications.length === 0 ? (
                   <div className="p-8 text-center space-y-1">
                     <div className="text-xs font-medium text-foreground">No active notifications</div>

@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import { useAuth } from '../../context/AuthContext';
 import { FileText, Shield, Search, Lock, RefreshCw, Clock } from 'lucide-react';
 import { Button } from '../../components/ui/Button';
@@ -59,33 +59,46 @@ export const AdminAuditLogs: React.FC = () => {
   const API_BASE = import.meta.env.VITE_API_URL || 'http://localhost:8000';
 
   useEffect(() => {
+    const controller = new AbortController();
     const fetchLogs = async () => {
       setIsLoading(true);
       try {
         const res = await fetch(`${API_BASE}/api/admin/audit-logs`, {
           headers: token ? { Authorization: `Bearer ${token}` } : {},
+          signal: controller.signal,
         });
-        if (res.ok) {
+        if (!controller.signal.aborted && res.ok) {
           const result = await res.json();
-          if (result.items && result.items.length > 0) {
+          if (!controller.signal.aborted && result.items && result.items.length > 0) {
             setLogs(result.items);
           }
         }
-      } catch {
+      } catch (err) {
+        if (controller.signal.aborted || (err instanceof DOMException && err.name === 'AbortError')) {
+          return;
+        }
         // fallback
       } finally {
-        setIsLoading(false);
+        if (!controller.signal.aborted) {
+          setIsLoading(false);
+        }
       }
     };
     fetchLogs();
-  }, []);
+    return () => {
+      controller.abort();
+    };
+  }, [API_BASE, token]);
 
-  const filtered = logs.filter(
-    (l) =>
-      l.action_type.toLowerCase().includes(query.toLowerCase()) ||
-      (l.resource && l.resource.toLowerCase().includes(query.toLowerCase())) ||
-      l.user_id.toLowerCase().includes(query.toLowerCase())
-  );
+  const filtered = useMemo(() => {
+    const q = query.toLowerCase();
+    return logs.filter(
+      (l) =>
+        l.action_type.toLowerCase().includes(q) ||
+        (l.resource && l.resource.toLowerCase().includes(q)) ||
+        l.user_id.toLowerCase().includes(q)
+    );
+  }, [logs, query]);
 
   return (
     <div className="space-y-6 pb-12">

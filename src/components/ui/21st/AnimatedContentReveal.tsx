@@ -1,5 +1,5 @@
 import React from 'react';
-import { motion } from 'framer-motion';
+import { motion, useReducedMotion } from 'framer-motion';
 
 export interface AnimatedContentRevealProps {
   children: React.ReactNode;
@@ -16,6 +16,12 @@ export const AnimatedContentReveal: React.FC<AnimatedContentRevealProps> = ({
   duration = 0.5,
   className = '',
 }) => {
+  const prefersReducedMotion = useReducedMotion();
+
+  if (prefersReducedMotion) {
+    return <div className={className}>{children}</div>;
+  }
+
   const getVariants = () => {
     switch (direction) {
       case 'down':
@@ -38,7 +44,7 @@ export const AnimatedContentReveal: React.FC<AnimatedContentRevealProps> = ({
     <motion.div
       initial={variants.initial}
       whileInView={variants.animate}
-      viewport={{ once: true, margin: '-50px' }}
+      viewport={{ once: true, amount: 0.1 }}
       transition={{ duration, delay, ease: [0.16, 1, 0.3, 1] }}
       className={className}
     >

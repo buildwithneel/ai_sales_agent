@@ -1,12 +1,14 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { AnimatePresence, motion, useReducedMotion } from 'framer-motion';
+import { AnimatePresence, motion } from 'framer-motion';
 import { ArrowRight, CheckCircle2, PhoneCall, Radio } from 'lucide-react';
 import { useTheme } from '../../context/ThemeContext';
 import { useI18n } from '../../i18n/i18nContext';
 import { useAuth } from '../../context/AuthContext';
+import { useViewportAnimationState } from '../../hooks/useViewportAnimationState';
 import { buildCrowdSpecs, VIDUR_SIGNAL_BEATS } from './crowdHeroData';
 import { CrowdProspectAvatar } from './CrowdProspectAvatar';
+import { BrandLogo } from '../ui/BrandLogo';
 
 export interface VidurCrowdHeroProps {
   onExploreDashboard?: () => void;
@@ -20,6 +22,91 @@ const BEAT_DURATION_MS = 5200;
 const CROWD_DESKTOP_COUNT = 18;
 const CROWD_TABLET_COUNT = 12;
 
+interface ReasoningTypewriterPillProps {
+  beatId: string;
+  reasoningTag: string;
+  reasoningPrimary: string;
+  reasoningSecondary?: string;
+  phase: TrajectoryPhase;
+  isInView: boolean;
+  isTabVisible: boolean;
+  prefersReducedMotion: boolean;
+}
+
+const ReasoningTypewriterPill: React.FC<ReasoningTypewriterPillProps> = React.memo(
+  ({
+    beatId,
+    reasoningTag,
+    reasoningPrimary,
+    reasoningSecondary,
+    phase,
+    isInView,
+    isTabVisible,
+    prefersReducedMotion,
+  }) => {
+    const [typedLength, setTypedLength] = useState(() =>
+      prefersReducedMotion ? reasoningPrimary.length : 0
+    );
+    const typedRef = useRef(prefersReducedMotion ? reasoningPrimary.length : 0);
+
+    useEffect(() => {
+      const fullLength = reasoningPrimary.length;
+      if (prefersReducedMotion || !isInView || !isTabVisible) {
+        typedRef.current = fullLength;
+        setTypedLength(fullLength);
+        return;
+      }
+
+      typedRef.current = 0;
+      setTypedLength(0);
+      const intervalId = window.setInterval(() => {
+        if (typedRef.current >= fullLength) {
+          window.clearInterval(intervalId);
+          return;
+        }
+        typedRef.current += 1;
+        setTypedLength(typedRef.current);
+      }, 22);
+
+      return () => window.clearInterval(intervalId);
+    }, [beatId, reasoningPrimary, isInView, isTabVisible, prefersReducedMotion]);
+
+    const typedReasoning = prefersReducedMotion
+      ? reasoningPrimary
+      : reasoningPrimary.slice(0, typedLength);
+
+    return (
+      <div className="mt-3 w-full max-w-md rounded-xl bg-surface/95 border border-border-strong shadow-md px-3.5 py-2.5 text-left">
+        <div className="flex items-center justify-between gap-2 mb-1">
+          <span className="inline-flex items-center gap-1.5 font-mono text-[10px] font-semibold uppercase tracking-wider text-primary">
+            <Radio className="w-3 h-3 shrink-0" />
+            <span>{reasoningTag}</span>
+          </span>
+          <span className="font-mono text-[10px] text-foreground-tertiary">
+            {phase === 'signal'
+              ? 'Signal Match'
+              : phase === 'outreach'
+              ? 'Voice Dispatch'
+              : 'Qualified'}
+          </span>
+        </div>
+        <p className="text-xs font-medium text-foreground leading-snug min-h-[1.25rem]">
+          <span>{typedReasoning}</span>
+          {!prefersReducedMotion && typedLength < reasoningPrimary.length && (
+            <span className="inline-block w-1.5 h-3.5 ml-0.5 align-middle bg-primary animate-pulse" />
+          )}
+        </p>
+        {reasoningSecondary && (
+          <p className="mt-1 text-[11px] text-foreground-secondary leading-snug">
+            {reasoningSecondary}
+          </p>
+        )}
+      </div>
+    );
+  }
+);
+ReasoningTypewriterPill.displayName = 'ReasoningTypewriterPill';
+
 export const VidurCrowdHero: React.FC<VidurCrowdHeroProps> = ({
   onExploreDashboard,
   onRegisterBusiness,
@@ -29,7 +116,6 @@ export const VidurCrowdHero: React.FC<VidurCrowdHeroProps> = ({
   const { theme } = useTheme();
   const { language, t } = useI18n();
   const { isAuthenticated } = useAuth();
-  const prefersReducedMotion = useReducedMotion();
 
   const sectionRef = useRef<HTMLElement>(null);
   const stageRef = useRef<HTMLDivElement>(null);
@@ -39,21 +125,27 @@ export const VidurCrowdHero: React.FC<VidurCrowdHeroProps> = ({
   const bubbleAnchorRef = useRef<HTMLDivElement>(null);
 
   const stageSizeRef = useRef({ width: 0, height: 0 });
+  const beaconOriginRef = useRef<{ x: number; y: number } | null>(null);
   const crowdXRef = useRef<number[]>([]);
   const targetIndexRef = useRef<number>(4);
   const phaseRef = useRef<TrajectoryPhase>('signal');
   const beatIndexRef = useRef<number>(0);
 
-  const [isInView, setIsInView] = useState(true);
-  const [isTabVisible, setIsTabVisible] = useState(
-    typeof document !== 'undefined' ? !document.hidden : true
+  const { isInView, isTabVisible, prefersReducedMotion, shouldAnimate } =
+    useViewportAnimationState(sectionRef, 0.05);
+  const [isTabletViewport, setIsTabletViewport] = useState(() =>
+    typeof window !== 'undefined' && typeof window.matchMedia === 'function'
+      ? !window.matchMedia('(min-width: 1024px)').matches
+      : false
   );
-  const [isTabletViewport, setIsTabletViewport] = useState(false);
-  const [isDesktopStageVisible, setIsDesktopStageVisible] = useState(true);
+  const [isDesktopStageVisible, setIsDesktopStageVisible] = useState(() =>
+    typeof window !== 'undefined' && typeof window.matchMedia === 'function'
+      ? window.matchMedia('(min-width: 640px)').matches
+      : true
+  );
 
   const [beatIndex, setBeatIndex] = useState(0);
   const [phase, setPhase] = useState<TrajectoryPhase>('signal');
-  const [typedLength, setTypedLength] = useState(0);
 
   const crowdCount = isTabletViewport ? CROWD_TABLET_COUNT : CROWD_DESKTOP_COUNT;
   const crowdSpecs = useMemo(() => buildCrowdSpecs(crowdCount), [crowdCount]);
@@ -99,53 +191,6 @@ export const VidurCrowdHero: React.FC<VidurCrowdHeroProps> = ({
     };
   }, []);
 
-  // Pause animations when scrolled out of viewport
-  useEffect(() => {
-    const el = sectionRef.current;
-    if (!el || typeof IntersectionObserver === 'undefined') return;
-
-    const observer = new IntersectionObserver(
-      (entries) => {
-        const entry = entries[0];
-        if (entry) setIsInView(entry.isIntersecting);
-      },
-      { threshold: 0.05 }
-    );
-
-    observer.observe(el);
-    return () => observer.disconnect();
-  }, []);
-
-  // Pause animations when browser tab is backgrounded
-  useEffect(() => {
-    if (typeof document === 'undefined') return;
-    const handleVisibility = () => setIsTabVisible(!document.hidden);
-    document.addEventListener('visibilitychange', handleVisibility);
-    return () => document.removeEventListener('visibilitychange', handleVisibility);
-  }, []);
-
-  // Typewriter effect for AI Reasoning / Opening Hook pill
-  useEffect(() => {
-    const fullLength = activeBeat.reasoningPrimary.length;
-    if (prefersReducedMotion || !isInView || !isTabVisible) {
-      setTypedLength(fullLength);
-      return;
-    }
-
-    setTypedLength(0);
-    const intervalId = window.setInterval(() => {
-      setTypedLength((prev) => {
-        if (prev >= fullLength) {
-          window.clearInterval(intervalId);
-          return prev;
-        }
-        return prev + 1;
-      });
-    }, 22);
-
-    return () => window.clearInterval(intervalId);
-  }, [activeBeat.reasoningPrimary, beatIndex, isInView, isTabVisible, prefersReducedMotion]);
-
   // Draw the trajectory, acoustic pulse, and target reticle onto Canvas 2D
   const drawCanvasFrame = useCallback(
     (progress: number, timeSec: number) => {
@@ -169,15 +214,9 @@ export const VidurCrowdHero: React.FC<VidurCrowdHeroProps> = ({
       const successRgb = isDark ? '16, 185, 129' : '5, 150, 105';
       const signalRgb = isDark ? '255, 175, 204' : '230, 137, 172';
 
-      // Beacon origin point
-      let originX = width * 0.5;
-      let originY = 44;
-      if (beaconRef.current) {
-        const stageRect = stage.getBoundingClientRect();
-        const beaconRect = beaconRef.current.getBoundingClientRect();
-        originX = beaconRect.left - stageRect.left + beaconRect.width / 2;
-        originY = beaconRect.top - stageRect.top + beaconRect.height / 2;
-      }
+      // Beacon origin point cached on resize to avoid layout thrashing per frame
+      const originX = beaconOriginRef.current?.x ?? width * 0.5;
+      const originY = beaconOriginRef.current?.y ?? 44;
 
       // Active prospect target coordinates
       const targetIdx = targetIndexRef.current;
@@ -299,11 +338,24 @@ export const VidurCrowdHero: React.FC<VidurCrowdHeroProps> = ({
       const height = rect.height;
       stageSizeRef.current = { width, height };
 
+      if (beaconRef.current) {
+        const beaconRect = beaconRef.current.getBoundingClientRect();
+        beaconOriginRef.current = {
+          x: beaconRect.left - rect.left + beaconRect.width / 2,
+          y: beaconRect.top - rect.top + beaconRect.height / 2,
+        };
+      } else {
+        beaconOriginRef.current = { x: width * 0.5, y: 44 };
+      }
+
       const dpr = Math.min(window.devicePixelRatio || 1, 2);
       canvas.width = Math.max(1, Math.floor(width * dpr));
       canvas.height = Math.max(1, Math.floor(height * dpr));
 
       crowdXRef.current = crowdSpecs.map((spec) => spec.initialXRatio * width);
+      if (targetIndexRef.current >= crowdSpecs.length) {
+        targetIndexRef.current = Math.min(4, Math.max(0, crowdSpecs.length - 1));
+      }
       crowdSpecs.forEach((spec, idx) => {
         const node = crowdItemRefs.current[idx];
         if (!node) return;
@@ -433,10 +485,6 @@ export const VidurCrowdHero: React.FC<VidurCrowdHeroProps> = ({
   const primaryCtaText = t.landing?.exploreDashboard || 'Explore Live Dashboard';
   const secondaryCtaText = t.landing?.registerBusiness || 'Register Your Business';
 
-  const typedReasoning = prefersReducedMotion
-    ? activeBeat.reasoningPrimary
-    : activeBeat.reasoningPrimary.slice(0, typedLength);
-
   return (
     <section
       ref={sectionRef}
@@ -527,7 +575,8 @@ export const VidurCrowdHero: React.FC<VidurCrowdHeroProps> = ({
         </motion.div>
       </div>
 
-      {/* Tablet & Desktop Interactive Visual Stage (Decorative) */}
+      {/* Tablet & Desktop Interactive Visual Stage (Decorative — unmounted on mobile < 640px) */}
+      {isDesktopStageVisible && (
       <div
         ref={stageRef}
         aria-hidden="true"
@@ -546,7 +595,7 @@ export const VidurCrowdHero: React.FC<VidurCrowdHeroProps> = ({
             className="relative w-14 h-14 rounded-2xl bg-[#0F172A] border border-primary/50 shadow-lg flex items-center justify-center"
           >
             {/* Subtle Concentric Pulse */}
-            {!prefersReducedMotion && (
+            {shouldAnimate && (
               <motion.span
                 animate={{ scale: [1, 1.32, 1], opacity: [0.45, 0, 0.45] }}
                 transition={{ duration: 2.8, repeat: Infinity, ease: 'easeInOut' }}
@@ -554,40 +603,25 @@ export const VidurCrowdHero: React.FC<VidurCrowdHeroProps> = ({
               />
             )}
 
-            <img
-              src="/logo-icon.png"
+            <BrandLogo
+              variant="icon"
+              eager
               alt="Vidur AI"
               className="w-10 h-10 object-contain drop-shadow-sm"
             />
           </div>
 
-          {/* AI Reasoning / Voice Hook Typewriter Pill */}
-          <div className="mt-3 w-full max-w-md rounded-xl bg-surface/95 border border-border-strong shadow-md px-3.5 py-2.5 text-left">
-            <div className="flex items-center justify-between gap-2 mb-1">
-              <span className="inline-flex items-center gap-1.5 font-mono text-[10px] font-semibold uppercase tracking-wider text-primary">
-                <Radio className="w-3 h-3 shrink-0" />
-                <span>{activeBeat.reasoningTag}</span>
-              </span>
-              <span className="font-mono text-[10px] text-foreground-tertiary">
-                {phase === 'signal'
-                  ? 'Signal Match'
-                  : phase === 'outreach'
-                  ? 'Voice Dispatch'
-                  : 'Qualified'}
-              </span>
-            </div>
-            <p className="text-xs font-medium text-foreground leading-snug min-h-[1.25rem]">
-              <span>{typedReasoning}</span>
-              {!prefersReducedMotion && typedLength < activeBeat.reasoningPrimary.length && (
-                <span className="inline-block w-1.5 h-3.5 ml-0.5 align-middle bg-primary animate-pulse" />
-              )}
-            </p>
-            {activeBeat.reasoningSecondary && (
-              <p className="mt-1 text-[11px] text-foreground-secondary leading-snug">
-                {activeBeat.reasoningSecondary}
-              </p>
-            )}
-          </div>
+          {/* Isolated Typewriter Intelligence Pill (prevents full hero re-renders per character) */}
+          <ReasoningTypewriterPill
+            beatId={activeBeat.id}
+            reasoningTag={activeBeat.reasoningTag}
+            reasoningPrimary={activeBeat.reasoningPrimary}
+            reasoningSecondary={activeBeat.reasoningSecondary}
+            phase={phase}
+            isInView={isInView}
+            isTabVisible={isTabVisible}
+            prefersReducedMotion={prefersReducedMotion}
+          />
         </div>
 
         {/* Floating Signal / Outcome Bubble Locked to Active Prospect */}
@@ -645,7 +679,7 @@ export const VidurCrowdHero: React.FC<VidurCrowdHeroProps> = ({
 
             const layerStyles =
               spec.layer === 0
-                ? 'bottom-12 w-12 md:w-14 opacity-45 blur-[1px] z-0 text-foreground-tertiary'
+                ? 'bottom-12 w-12 md:w-14 opacity-45 z-0 text-foreground-tertiary'
                 : spec.layer === 1
                 ? 'bottom-6 w-14 md:w-16 opacity-75 z-10 text-foreground-secondary'
                 : 'bottom-0 w-16 md:w-[74px] opacity-95 z-20 text-foreground';
@@ -678,6 +712,7 @@ export const VidurCrowdHero: React.FC<VidurCrowdHeroProps> = ({
           })}
         </div>
       </div>
+      )}
 
       {/* Mobile Compact Stacked Composition (< 640px — zero overlap, zero horizontal overflow) */}
       <div className="sm:hidden relative z-10 px-4 pt-4 pb-10 space-y-3" aria-hidden="true">

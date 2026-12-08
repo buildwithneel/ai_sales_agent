@@ -10,7 +10,7 @@ export interface AICallSnapshotProps {
   className?: string;
 }
 
-export const AICallSnapshot: React.FC<AICallSnapshotProps> = ({ call, className = '' }) => {
+export const AICallSnapshot: React.FC<AICallSnapshotProps> = React.memo(({ call, className = '' }) => {
   const navigate = useNavigate();
 
   return (
@@ -95,4 +95,4 @@ export const AICallSnapshot: React.FC<AICallSnapshotProps> = ({ call, className 
       </Button>
     </div>
   );
-};
+});

@@ -13,7 +13,69 @@ interface SilkCurtainProps {
   reducedMotion: boolean;
 }
 
+interface QualityProfile {
+  cols: number;
+  rows: number;
+  constraintIterations: number;
+  maxDpr: number;
+  textureSize: number;
+  anisotropy: number;
+  antialias: boolean;
+  useSheen: boolean;
+  frameIntervalMs: number;
+}
+
 const TARGET_SCREEN_ASPECT = 19 / 10;
+
+function selectQualityProfile(viewportWidth: number, reducedMotion: boolean): QualityProfile {
+  const nav = typeof navigator !== 'undefined' ? (navigator as Navigator & { deviceMemory?: number }) : undefined;
+  const cores = nav?.hardwareConcurrency ?? 8;
+  const memoryGb = nav?.deviceMemory ?? 8;
+  const isConstrainedHardware = cores <= 4 || memoryGb <= 4;
+  const isCoarsePointer =
+    typeof window !== 'undefined' &&
+    Boolean(window.matchMedia?.('(pointer: coarse)')?.matches);
+
+  if (viewportWidth < 768 || isConstrainedHardware) {
+    return {
+      cols: 28,
+      rows: 28,
+      constraintIterations: 2,
+      maxDpr: 1.25,
+      textureSize: 256,
+      anisotropy: 1,
+      antialias: false,
+      useSheen: false,
+      frameIntervalMs: reducedMotion ? 33 : 20, // ~48fps mobile/low-power ceiling, 30fps reduced-motion
+    };
+  }
+
+  if (viewportWidth < 1024 || isCoarsePointer) {
+    return {
+      cols: 36,
+      rows: 36,
+      constraintIterations: 3,
+      maxDpr: 1.5,
+      textureSize: 256,
+      anisotropy: 2,
+      antialias: true,
+      useSheen: true,
+      frameIntervalMs: reducedMotion ? 33 : 0,
+    };
+  }
+
+  return {
+    cols: 44,
+    rows: 44,
+    constraintIterations: 3,
+    maxDpr: 1.75,
+    textureSize: 512,
+    anisotropy: 2,
+    antialias: true,
+    useSheen: true,
+    frameIntervalMs: reducedMotion ? 33 : 0,
+  };
+}
 
 /**
  * Full-screen (100vw x 100vh) Three.js Verlet white silk cloth renderer calibrated to a 19:10 screen ratio,
@@ -30,6 +92,7 @@ export const SilkCurtain: React.FC<SilkCurtainProps> = ({
   const containerRef = useRef<HTMLDivElement | null>(null);
   const stateRef = useRef<CurtainState>(state);
   const dispatchRef = useRef(onDispatch);
+  const onWebGLUnsupportedRef = useRef(onWebGLUnsupported);
   const clothRef = useRef<ClothSimulation | null>(null);
   const reducedMotionRef = useRef(reducedMotion);
   const videoReadyRef = useRef(videoReady);
@@ -43,6 +106,10 @@ export const SilkCurtain: React.FC<SilkCurtainProps> = ({
   useEffect(() => {
     dispatchRef.current = onDispatch;
   }, [onDispatch]);
+
+  useEffect(() => {
+    onWebGLUnsupportedRef.current = onWebGLUnsupported;
+  }, [onWebGLUnsupported]);
 
   useEffect(() => {
     reducedMotionRef.current = reducedMotion;
@@ -59,21 +126,23 @@ export const SilkCurtain: React.FC<SilkCurtainProps> = ({
     const container = containerRef.current;
     if (!container) return;
 
+    const initW = container.clientWidth || window.innerWidth;
+    const initH = container.clientHeight || window.innerHeight;
+    const quality = selectQualityProfile(initW, reducedMotionRef.current);
+
     let renderer: THREE.WebGLRenderer;
     try {
       renderer = new THREE.WebGLRenderer({
-        antialias: true,
+        antialias: quality.antialias,
         alpha: true,
-        powerPreference: 'high-performance',
+        powerPreference: quality.maxDpr <= 1.25 ? 'default' : 'high-performance',
       });
     } catch {
-      onWebGLUnsupported();
+      onWebGLUnsupportedRef.current();
       return;
     }
 
-    const dpr = Math.min(window.devicePixelRatio || 1, 2);
-    const initW = container.clientWidth || window.innerWidth;
-    const initH = container.clientHeight || window.innerHeight;
+    const dpr = Math.min(window.devicePixelRatio || 1, quality.maxDpr);
     renderer.setPixelRatio(dpr);
     renderer.setSize(initW, initH);
     renderer.setClearColor(0x000000, 0);
@@ -86,9 +155,20 @@ export const SilkCurtain: React.FC<SilkCurtainProps> = ({
 
     container.appendChild(renderer.domElement);
 
+    let rafId = 0;
+    let isDisposed = false;
+
+    const stopLoop = () => {
+      if (rafId !== 0) {
+        window.cancelAnimationFrame(rafId);
+        rafId = 0;
+      }
+    };
+
     const handleContextLost = (e: Event) => {
       e.preventDefault();
-      onWebGLUnsupported();
+      stopLoop();
+      onWebGLUnsupportedRef.current();
     };
     renderer.domElement.addEventListener('webglcontextlost', handleContextLost, false);
 
@@ -103,63 +183,80 @@ export const SilkCurtain: React.FC<SilkCurtainProps> = ({
     const visibleHeight = 2 * Math.tan((fov * Math.PI) / 360) * camZ;
     const visibleWidth = visibleHeight * aspect;
 
-    const isMobile = initW < 768;
-    const cols = isMobile ? 32 : 52;
-    const rows = isMobile ? 32 : 52;
-
     // Tight viewport-aligned silk sizing (~1.5% fold margin so 19:10 framing stays crisp without excess cropping)
     const stageWidth = visibleWidth * 1.02;
     const stageHeight = visibleHeight * 1.01;
 
     const cloth = new ClothSimulation({
-      cols,
-      rows,
+      cols: quality.cols,
+      rows: quality.rows,
       width: stageWidth,
       height: stageHeight,
       visibleHeight,
-      constraintIterations: isMobile ? 3 : 4,
+      constraintIterations: quality.constraintIterations,
     });
     cloth.setState(stateRef.current);
     clothRef.current = cloth;
 
-    const silkTextures = createSilkTextureSet();
+    const silkTextures = createSilkTextureSet({
+      size: quality.textureSize,
+      anisotropy: quality.anisotropy,
+    });
 
     let videoTexture: THREE.VideoTexture | null = null;
-    if (videoRef.current) {
-      videoTexture = new THREE.VideoTexture(videoRef.current);
-      videoTexture.colorSpace = THREE.SRGBColorSpace;
-      videoTexture.minFilter = THREE.LinearFilter;
-      videoTexture.magFilter = THREE.LinearFilter;
-      videoTexture.generateMipmaps = false;
-      videoTexture.wrapS = THREE.ClampToEdgeWrapping;
-      videoTexture.wrapT = THREE.ClampToEdgeWrapping;
-    }
+    const ensureVideoTexture = (vid: HTMLVideoElement): THREE.VideoTexture => {
+      if (!videoTexture) {
+        videoTexture = new THREE.VideoTexture(vid);
+        videoTexture.colorSpace = THREE.SRGBColorSpace;
+        videoTexture.minFilter = THREE.LinearFilter;
+        videoTexture.magFilter = THREE.LinearFilter;
+        videoTexture.generateMipmaps = false;
+        videoTexture.wrapS = THREE.ClampToEdgeWrapping;
+        videoTexture.wrapT = THREE.ClampToEdgeWrapping;
+      }
+      return videoTexture;
+    };
 
-    const geometry = new THREE.PlaneGeometry(stageWidth, stageHeight, cols, rows);
+    const geometry = new THREE.PlaneGeometry(stageWidth, stageHeight, quality.cols, quality.rows);
 
-    // Luminous white silk MeshPhysicalMaterial with VideoTexture + 2x silk weave maps
-    const silkMaterial = new THREE.MeshPhysicalMaterial({
-      color: new THREE.Color('#ffffff'),
-      map: silkTextures.fallbackColorMap,
-      emissive: new THREE.Color('#ffffff'),
-      emissiveIntensity: 0.3,
-      roughnessMap: silkTextures.roughnessMap,
-      bumpMap: silkTextures.bumpMap,
-      bumpScale: 0.015,
-      roughness: 0.38,
-      metalness: 0.04,
-      sheen: 0.9,
-      sheenRoughness: 0.3,
-      sheenColor: new THREE.Color('#ffffff'),
-      side: THREE.DoubleSide,
-    });
+    // Luminous white silk material with VideoTexture + procedural silk weave maps
+    const silkMaterial = quality.useSheen
+      ? new THREE.MeshPhysicalMaterial({
+          color: new THREE.Color('#ffffff'),
+          map: silkTextures.fallbackColorMap,
+          emissive: new THREE.Color('#ffffff'),
+          emissiveIntensity: 0.3,
+          roughnessMap: silkTextures.roughnessMap,
+          bumpMap: silkTextures.bumpMap,
+          bumpScale: 0.015,
+          roughness: 0.38,
+          metalness: 0.04,
+          sheen: 0.9,
+          sheenRoughness: 0.3,
+          sheenColor: new THREE.Color('#ffffff'),
+          side: THREE.DoubleSide,
+        })
+      : new THREE.MeshStandardMaterial({
+          color: new THREE.Color('#ffffff'),
+          map: silkTextures.fallbackColorMap,
+          emissive: new THREE.Color('#ffffff'),
+          emissiveIntensity: 0.3,
+          roughnessMap: silkTextures.roughnessMap,
+          bumpMap: silkTextures.bumpMap,
+          bumpScale: 0.015,
+          roughness: 0.38,
+          metalness: 0.04,
+          side: THREE.DoubleSide,
+        });
 
     let currentScaleX = 1;
     let videoBound = false;
 
     const updateVideoTextureBindAndUV = () => {
       const vid = videoRef.current;
-      if (!vid || !videoTexture) return;
+      if (!vid || vid.readyState < 2) return;
+
+      const activeVideoTexture = ensureVideoTexture(vid);
 
       const curW =
         (container.clientWidth || window.innerWidth) /
@@ -174,19 +271,19 @@ export const SilkCurtain: React.FC<SilkCurtainProps> = ({
       // Compute aspect-preserving "cover" UV mapping calibrated cleanly for 19:10 screen framing
       if (meshAspect > vidAspect) {
         const repeatY = vidAspect / meshAspect;
-        videoTexture.repeat.set(1, repeatY);
-        videoTexture.offset.set(0, (1 - repeatY) * 0.48);
+        activeVideoTexture.repeat.set(1, repeatY);
+        activeVideoTexture.offset.set(0, (1 - repeatY) * 0.48);
       } else {
         const repeatX = meshAspect / vidAspect;
-        videoTexture.repeat.set(repeatX, 1);
-        videoTexture.offset.set((1 - repeatX) * 0.5, 0);
+        activeVideoTexture.repeat.set(repeatX, 1);
+        activeVideoTexture.offset.set((1 - repeatX) * 0.5, 0);
       }
-      videoTexture.needsUpdate = true;
+      activeVideoTexture.needsUpdate = true;
 
-      if (!videoBound && vid.readyState >= 2) {
+      if (!videoBound) {
         videoBound = true;
-        silkMaterial.map = videoTexture;
-        silkMaterial.emissiveMap = videoTexture;
+        silkMaterial.map = activeVideoTexture;
+        silkMaterial.emissiveMap = activeVideoTexture;
         silkMaterial.needsUpdate = true;
       }
     };
@@ -215,12 +312,39 @@ export const SilkCurtain: React.FC<SilkCurtainProps> = ({
     lowerFill.position.set(0, -6.5, 4.5);
     scene.add(lowerFill);
 
-    let rafId = 0;
     let lastTime = performance.now();
+    let lastRenderTime = lastTime;
+    let lastVideoTime = -1;
     let exitedEventSent = false;
+    let wasVideoPlayingOnHide = false;
+
+    const startLoop = () => {
+      if (isDisposed || document.hidden || rafId !== 0) return;
+      lastTime = performance.now();
+      lastRenderTime = lastTime;
+      rafId = window.requestAnimationFrame(animate);
+    };
+
+    const handleVisibilityChange = () => {
+      const vid = videoRef.current;
+      if (document.hidden) {
+        stopLoop();
+        if (vid && !vid.paused) {
+          wasVideoPlayingOnHide = true;
+          vid.pause();
+        }
+      } else {
+        if (wasVideoPlayingOnHide && vid && stateRef.current !== 'COMPLETED') {
+          wasVideoPlayingOnHide = false;
+          vid.play().catch(() => {});
+        }
+        startLoop();
+      }
+    };
+    document.addEventListener('visibilitychange', handleVisibilityChange);
 
     const handleResize = () => {
-      if (!container) return;
+      if (!container || isDisposed) return;
       const w = container.clientWidth || window.innerWidth;
       const h = container.clientHeight || window.innerHeight;
       if (w <= 0 || h <= 0) return;
@@ -228,6 +352,7 @@ export const SilkCurtain: React.FC<SilkCurtainProps> = ({
       const nextAspect = w / h;
       camera.aspect = nextAspect;
       camera.updateProjectionMatrix();
+      renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, quality.maxDpr));
       renderer.setSize(w, h);
 
       const nextVisibleWidth = visibleHeight * nextAspect;
@@ -238,22 +363,44 @@ export const SilkCurtain: React.FC<SilkCurtainProps> = ({
     window.addEventListener('resize', handleResize);
 
     const animate = (now: number) => {
-      rafId = window.requestAnimationFrame(animate);
+      rafId = 0;
+      if (isDisposed || document.hidden) return;
+
+      const targetInterval = reducedMotionRef.current
+        ? Math.max(quality.frameIntervalMs, 33)
+        : quality.frameIntervalMs;
+      if (targetInterval > 0 && now - lastRenderTime < targetInterval - 2) {
+        rafId = window.requestAnimationFrame(animate);
+        return;
+      }
+
       const dt = Math.min(0.033, Math.max(0.004, (now - lastTime) / 1000));
       lastTime = now;
+      lastRenderTime = now;
 
-      if (!videoBound && videoRef.current && videoRef.current.readyState >= 2) {
+      const vid = videoRef.current;
+      if (!videoBound && vid && vid.readyState >= 2) {
         updateVideoTextureBindAndUV();
       }
-      if (videoTexture && videoRef.current && videoRef.current.readyState >= 2 && !videoRef.current.paused) {
+      // THREE.VideoTexture handles frame updates natively via requestVideoFrameCallback when supported;
+      // only check currentTime delta on browsers without rVFC.
+      const supportsRvfc =
+        typeof (vid as (HTMLVideoElement & { requestVideoFrameCallback?: unknown }) | null)
+          ?.requestVideoFrameCallback === 'function';
+      if (
+        videoTexture &&
+        vid &&
+        vid.readyState >= 2 &&
+        !vid.paused &&
+        !supportsRvfc &&
+        vid.currentTime !== lastVideoTime
+      ) {
+        lastVideoTime = vid.currentTime;
         videoTexture.needsUpdate = true;
       }
 
       const curState = stateRef.current;
       cloth.step(dt);
-      if (reducedMotionRef.current) {
-        cloth.step(dt);
-      }
       cloth.syncToGeometry(geometry);
 
       if (
@@ -266,37 +413,46 @@ export const SilkCurtain: React.FC<SilkCurtainProps> = ({
       }
 
       renderer.render(scene, camera);
+
+      if (curState !== 'COMPLETED') {
+        rafId = window.requestAnimationFrame(animate);
+      }
     };
 
     updateVideoTextureBindAndUV();
     cloth.step(0.016);
     cloth.syncToGeometry(geometry);
     renderer.render(scene, camera);
-    rafId = window.requestAnimationFrame(animate);
+    startLoop();
 
     return () => {
-      window.cancelAnimationFrame(rafId);
+      isDisposed = true;
+      stopLoop();
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
       window.removeEventListener('resize', handleResize);
       renderer.domElement.removeEventListener('webglcontextlost', handleContextLost);
 
+      applyVideoCoverRef.current = null;
+      clothRef.current = null;
+
+      scene.clear();
       geometry.dispose();
       silkMaterial.dispose();
       silkTextures.dispose();
       videoTexture?.dispose();
+      renderer.renderLists?.dispose?.();
       renderer.dispose();
 
       if (renderer.domElement.parentNode === container) {
         container.removeChild(renderer.domElement);
       }
-      clothRef.current = null;
-      applyVideoCoverRef.current = null;
     };
-  }, [videoRef, onWebGLUnsupported]);
+  }, [videoRef]);
 
   return (
     <div
       ref={containerRef}
-      className="fixed inset-0 z-20 pointer-events-none select-none overflow-hidden"
+      className="fixed inset-0 z-20 pointer-events-none"
       aria-hidden="true"
     />
   );

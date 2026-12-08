@@ -8,7 +8,7 @@ export interface RecentActivityProps {
   className?: string;
 }
 
-export const RecentActivity: React.FC<RecentActivityProps> = ({
+export const RecentActivity: React.FC<RecentActivityProps> = React.memo(({
   activities,
   className = '',
 }) => {
@@ -32,4 +32,4 @@ export const RecentActivity: React.FC<RecentActivityProps> = ({
       <ActivityTimeline items={activities} />
     </div>
   );
-};
+});

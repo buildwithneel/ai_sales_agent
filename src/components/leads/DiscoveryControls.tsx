@@ -46,7 +46,7 @@ const SORT_OPTIONS: { value: SortOption; label: string }[] = [
   { value: 'value', label: 'Highest Value' },
 ];
 
-export const DiscoveryControls: React.FC<DiscoveryControlsProps> = ({
+export const DiscoveryControls: React.FC<DiscoveryControlsProps> = React.memo(({
   filters,
   onFilterChange,
   onOpenFilterDrawer,
@@ -174,7 +174,7 @@ export const DiscoveryControls: React.FC<DiscoveryControlsProps> = ({
       {/* Secondary Discovery Filter Controls Bar */}
       <div className="flex flex-wrap items-center justify-between gap-3 p-2 bg-surface border border-border-strong rounded-xl text-xs">
         {/* Left: Quick Segmented Intent Pills */}
-        <div className="flex items-center gap-1 p-0.5 bg-surface-1 rounded-lg border border-border-subtle">
+        <div className="flex flex-wrap items-center gap-1 p-0.5 bg-surface-1 rounded-lg border border-border-subtle max-w-full">
           <button
             type="button"
             onClick={() => onFilterChange({ intentLevel: 'all' })}
@@ -271,4 +271,4 @@ export const DiscoveryControls: React.FC<DiscoveryControlsProps> = ({
       </div>
     </div>
   );
-};
+});
