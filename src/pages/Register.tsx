@@ -89,7 +89,7 @@ export const Register: React.FC = () => {
               variant="full"
               priority
               sizes="(max-width: 640px) 150px, 180px"
-              pictureClassName="inline-flex items-center shrink-0 dark:bg-white/95 dark:px-3 dark:py-1.5 dark:rounded-xl dark:shadow-sm transition-all duration-300"
+              pictureClassName="inline-flex items-center shrink-0 transition-opacity duration-300"
               className="h-11 sm:h-12 w-auto object-contain"
             />
           </motion.div>

@@ -15,9 +15,7 @@ const SilkCurtain = lazy(() =>
 
 function shouldBypassWebGLCurtain(): boolean {
   if (typeof window === 'undefined' || typeof document === 'undefined') return true;
-  if (window.innerWidth < 768) return true;
   if (window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches) return true;
-  if (window.matchMedia?.('(hover: none) and (pointer: coarse)')?.matches) return true;
   return !isWebGLSupported();
 }
 
@@ -121,13 +119,14 @@ export const CurtainIntro: React.FC<CurtainIntroProps> = ({ onComplete }) => {
   }, []);
 
   const dispatch = useCallback((event: CurtainEvent) => {
-    setState((prev) => {
-      if (event === 'DROP_CURTAIN') {
-        if (dropTriggeredRef.current || isDropSequenceActive(prev)) {
-          return prev;
-        }
-        dropTriggeredRef.current = true;
+    if (event === 'DROP_CURTAIN') {
+      if (dropTriggeredRef.current || isDropSequenceActive(stateRef.current)) {
+        return;
       }
+      dropTriggeredRef.current = true;
+      videoRef.current?.pause();
+    }
+    setState((prev) => {
       const next = transitionCurtainState(prev, event);
       stateRef.current = next;
       return next;
@@ -162,7 +161,8 @@ export const CurtainIntro: React.FC<CurtainIntroProps> = ({ onComplete }) => {
         (target.tagName === 'INPUT' ||
           target.tagName === 'TEXTAREA' ||
           target.tagName === 'SELECT' ||
-          target.isContentEditable)
+          target.isContentEditable ||
+          (e.key === 'Enter' && target.closest('[data-intro-audio-toggle="true"]')))
       ) {
         return;
       }
@@ -185,12 +185,11 @@ export const CurtainIntro: React.FC<CurtainIntroProps> = ({ onComplete }) => {
   }, [triggerDrop]);
 
   useEffect(() => {
-    if (!webglUnsupported) return;
+    if (state !== 'CURTAIN_DROPPING') return;
 
-    if (state === 'CURTAIN_DROPPING') {
-      const timer = window.setTimeout(() => dispatch('CURTAIN_EXITED_BOTTOM'), reducedMotion ? 220 : 1020);
-      return () => window.clearTimeout(timer);
-    }
+    const timeoutMs = webglUnsupported ? (reducedMotion ? 220 : 1020) : 3400;
+    const timer = window.setTimeout(() => dispatch('CURTAIN_EXITED_BOTTOM'), timeoutMs);
+    return () => window.clearTimeout(timer);
   }, [webglUnsupported, state, reducedMotion, dispatch]);
 
   const handleTouchStart = (e: React.TouchEvent) => {
@@ -254,8 +253,8 @@ export const CurtainIntro: React.FC<CurtainIntroProps> = ({ onComplete }) => {
 
       {/* Minimal Floating White-Silk Brand Badge */}
       {showInteractiveControls && (
-        <div className="fixed top-4 sm:top-6 left-4 sm:left-8 z-40 flex items-center px-3 py-1.5 rounded-full bg-white/95 border border-slate-200/80 backdrop-blur-md pointer-events-none shadow-lg">
-          <BrandLogo variant="full" priority sizes="112px" className="h-7 w-auto object-contain" />
+        <div className="fixed top-[max(0.75rem,env(safe-area-inset-top))] sm:top-6 left-3 sm:left-8 z-40 flex items-center px-2.5 py-1 sm:px-3 sm:py-1.5 rounded-full bg-white/95 border border-slate-200/80 backdrop-blur-md pointer-events-none shadow-lg">
+          <BrandLogo variant="full" forceTheme="light" priority sizes="112px" className="h-5 sm:h-7 w-auto object-contain" />
         </div>
       )}
 

@@ -1,4 +1,4 @@
-const SHELL_CACHE = 'vidur-shell-v6';
+const SHELL_CACHE = 'vidur-shell-v7';
 const ASSET_CACHE = 'vidur-assets-v2';
 const MAX_IMMUTABLE_ASSET_ENTRIES = 120;
 
@@ -10,6 +10,9 @@ const STATIC_ASSETS = [
   '/logo.png',
   '/logo-320.webp',
   '/logo-480.webp',
+  '/logo-dark.png',
+  '/logo-dark-320.webp',
+  '/logo-dark-480.webp',
   '/logo-icon-96.png',
   '/logo-icon-96.webp',
   '/pwa-icon-192.png',

@@ -25,7 +25,8 @@ interface QualityProfile {
   frameIntervalMs: number;
 }
 
-const TARGET_SCREEN_ASPECT = 19 / 10;
+const DESKTOP_TARGET_ASPECT = 19 / 10;
+const MOBILE_PORTRAIT_ASPECT = 10 / 19;
 
 function selectQualityProfile(viewportWidth: number, reducedMotion: boolean): QualityProfile {
   const nav = typeof navigator !== 'undefined' ? (navigator as Navigator & { deviceMemory?: number }) : undefined;
@@ -183,9 +184,9 @@ export const SilkCurtain: React.FC<SilkCurtainProps> = ({
     const visibleHeight = 2 * Math.tan((fov * Math.PI) / 360) * camZ;
     const visibleWidth = visibleHeight * aspect;
 
-    // Tight viewport-aligned silk sizing (~1.5% fold margin so 19:10 framing stays crisp without excess cropping)
-    const stageWidth = visibleWidth * 1.02;
-    const stageHeight = visibleHeight * 1.01;
+    // Tight viewport-aligned silk sizing with balanced margin so pleats cover edges on both 19:10 desktop and 10:19 portrait
+    const stageWidth = visibleWidth * 1.1;
+    const stageHeight = visibleHeight * 1.02;
 
     const cloth = new ClothSimulation({
       cols: quality.cols,
@@ -249,6 +250,35 @@ export const SilkCurtain: React.FC<SilkCurtainProps> = ({
           side: THREE.DoubleSide,
         });
 
+    silkMaterial.customProgramCacheKey = () => 'vidur-silk-video-mask-v2';
+    silkMaterial.onBeforeCompile = (shader) => {
+      shader.fragmentShader = shader.fragmentShader
+        .replace(
+          '#include <map_fragment>',
+          `#ifdef USE_MAP
+            vec4 sampledDiffuseColor = texture2D( map, vMapUv );
+            #ifdef DECODE_VIDEO_TEXTURE
+              sampledDiffuseColor = sRGBTransferEOTF( sampledDiffuseColor );
+            #endif
+            float vMaskX = smoothstep(0.0, 0.015, vMapUv.x) * (1.0 - smoothstep(0.985, 1.0, vMapUv.x));
+            float vMaskY = smoothstep(0.0, 0.025, vMapUv.y) * (1.0 - smoothstep(0.975, 1.0, vMapUv.y));
+            diffuseColor *= mix(vec4(1.0), sampledDiffuseColor, vMaskX * vMaskY);
+          #endif`
+        )
+        .replace(
+          '#include <emissivemap_fragment>',
+          `#ifdef USE_EMISSIVEMAP
+            vec4 emissiveColor = texture2D( emissiveMap, vEmissiveMapUv );
+            #ifdef DECODE_VIDEO_TEXTURE_EMISSIVE
+              emissiveColor = sRGBTransferEOTF( emissiveColor );
+            #endif
+            float eMaskX = smoothstep(0.0, 0.015, vEmissiveMapUv.x) * (1.0 - smoothstep(0.985, 1.0, vEmissiveMapUv.x));
+            float eMaskY = smoothstep(0.0, 0.025, vEmissiveMapUv.y) * (1.0 - smoothstep(0.975, 1.0, vEmissiveMapUv.y));
+            totalEmissiveRadiance *= mix(vec3(0.0), emissiveColor.rgb, eMaskX * eMaskY);
+          #endif`
+        );
+    };
+
     let currentScaleX = 1;
     let videoBound = false;
 
@@ -258,18 +288,24 @@ export const SilkCurtain: React.FC<SilkCurtainProps> = ({
 
       const activeVideoTexture = ensureVideoTexture(vid);
 
-      const curW =
-        (container.clientWidth || window.innerWidth) /
-        Math.max(container.clientHeight || window.innerHeight, 1);
+      const curW = container.clientWidth || window.innerWidth;
+      const curH = Math.max(container.clientHeight || window.innerHeight, 1);
+      const curAspect = curW / curH;
       const effectiveMeshWidth = stageWidth * 0.988 * currentScaleX;
       const meshAspect = effectiveMeshWidth / stageHeight;
+      const fallbackTarget = curAspect < 1 ? MOBILE_PORTRAIT_ASPECT : DESKTOP_TARGET_ASPECT;
       const vidAspect =
         vid.videoWidth > 0 && vid.videoHeight > 0
           ? vid.videoWidth / vid.videoHeight
-          : Math.max(curW, TARGET_SCREEN_ASPECT);
+          : Math.max(curAspect, fallbackTarget);
 
-      // Compute aspect-preserving "cover" UV mapping calibrated cleanly for 19:10 screen framing
-      if (meshAspect > vidAspect) {
+      // On portrait viewports (target 10:19), fit full video width onto the white silk curtain without horizontal cropping;
+      // on desktop/landscape viewports (target 19:10), apply proportional full-bleed cover framing.
+      if (meshAspect < 1.0 && meshAspect < vidAspect) {
+        const repeatY = vidAspect / meshAspect;
+        activeVideoTexture.repeat.set(1, repeatY);
+        activeVideoTexture.offset.set(0, (1 - repeatY) * 0.5);
+      } else if (meshAspect > vidAspect) {
         const repeatY = vidAspect / meshAspect;
         activeVideoTexture.repeat.set(1, repeatY);
         activeVideoTexture.offset.set(0, (1 - repeatY) * 0.48);
@@ -454,7 +490,7 @@ export const SilkCurtain: React.FC<SilkCurtainProps> = ({
   return (
     <div
       ref={containerRef}
-      className="fixed inset-0 z-20 pointer-events-none"
+      className="absolute inset-0 w-full h-full z-20 pointer-events-none"
       aria-hidden="true"
     />
   );

@@ -66,7 +66,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
               variant="full"
               eager
               sizes="168px"
-              pictureClassName="inline-flex items-center shrink-0 dark:bg-white/95 dark:px-2 dark:py-0.5 dark:rounded-lg transition-transform group-hover:scale-[1.02]"
+              pictureClassName="inline-flex items-center shrink-0 transition-transform group-hover:scale-[1.02]"
               className="h-9 w-auto max-w-[168px] object-contain"
             />
           )}

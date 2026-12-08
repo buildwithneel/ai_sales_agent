@@ -207,14 +207,17 @@
    existing layout; the dynamic viewport units only prevent mobile browser UI
    from leaving a clipped video or curtain edge. */
 .intro-stage {
+  box-sizing: border-box;
+  height: 100vh;
   height: 100dvh;
   min-height: 100svh;
   max-height: 100lvh;
 }
 
 .intro-video-fallback {
-  height: 100dvh;
-  min-height: 100svh;
+  box-sizing: border-box;
+  width: 100%;
+  height: 100%;
 }
 
 @media (max-width: 767px) {

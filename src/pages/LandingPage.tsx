@@ -82,7 +82,7 @@ export const LandingPage: React.FC = () => {
             variant="full"
             eager
             sizes="(max-width: 640px) 120px, 160px"
-            pictureClassName="inline-flex items-center shrink-0 dark:bg-white/95 dark:px-2.5 dark:py-1 dark:rounded-xl"
+            pictureClassName="inline-flex items-center shrink-0"
             className="h-9 sm:h-10 w-auto object-contain"
           />
           <span className="hidden sm:inline-flex text-[9px] sm:text-[10px] bg-primary-muted text-primary font-semibold font-mono px-2 py-0.5 rounded border border-primary/30">

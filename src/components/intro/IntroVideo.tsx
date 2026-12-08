@@ -38,17 +38,12 @@ export const IntroVideo: React.FC<IntroVideoProps> = ({
     (window.innerWidth < 768 ||
       Boolean((navigator as Navigator & { connection?: { saveData?: boolean } }).connection?.saveData));
 
-  // Manage media source lifecycle cleanly (including React 18 StrictMode remounts)
+  // Pause playback cleanly on cleanup without stripping src during React 18 StrictMode remounts
   useEffect(() => {
     const el = videoRef.current;
     if (!el) return;
-    if (!el.getAttribute('src')) {
-      el.src = introVideoSrc;
-    }
     return () => {
       el.pause();
-      el.removeAttribute('src');
-      el.load();
     };
   }, [videoRef]);
 
@@ -142,7 +137,13 @@ export const IntroVideo: React.FC<IntroVideoProps> = ({
     const unlockAudio = (event: Event) => {
       if (
         event.target instanceof Element &&
-        event.target.closest('[data-intro-audio-toggle="true"]')
+        event.target.closest('[data-intro-audio-toggle="true"], [data-intro-continue="true"]')
+      ) {
+        return;
+      }
+      if (
+        event instanceof KeyboardEvent &&
+        (event.key === 'Enter' || event.key === 'ArrowRight' || event.key === 'Escape')
       ) {
         return;
       }
@@ -218,7 +219,11 @@ export const IntroVideo: React.FC<IntroVideoProps> = ({
         setLoadFailed(true);
         onVideoEnded();
       }}
-      className={visualFallback ? 'w-full h-full object-cover' : undefined}
+      className={
+        visualFallback
+          ? 'w-full max-h-full aspect-video object-contain landscape:w-full landscape:h-full landscape:aspect-auto landscape:object-cover'
+          : undefined
+      }
       style={
         visualFallback
           ? undefined
@@ -240,7 +245,7 @@ export const IntroVideo: React.FC<IntroVideoProps> = ({
     <>
       {visualFallback ? (
         <div
-          className="intro-video-fallback fixed inset-0 z-20 pointer-events-none transition-transform duration-1000 ease-in overflow-hidden bg-white"
+          className="intro-video-fallback absolute inset-0 z-20 flex items-center justify-center pointer-events-none transition-transform duration-1000 ease-in overflow-hidden bg-white"
           style={{
             transform: fallbackDropping ? 'translateY(105%)' : 'translateY(0%)',
           }}
@@ -259,7 +264,7 @@ export const IntroVideo: React.FC<IntroVideoProps> = ({
           data-intro-audio-toggle="true"
           onClick={handleToggleMute}
           aria-label={isMuted ? 'Enable intro audio' : 'Mute intro audio'}
-          className="fixed top-4 right-4 sm:top-6 sm:right-6 z-40 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-white/85 hover:bg-white text-slate-900 border border-slate-200/80 backdrop-blur-md text-xs font-medium shadow-lg transition-colors"
+          className="fixed top-[max(0.75rem,env(safe-area-inset-top))] right-3 sm:top-6 sm:right-6 z-40 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-white/85 hover:bg-white text-slate-900 border border-slate-200/80 backdrop-blur-md text-xs font-medium shadow-lg transition-colors"
         >
           {isMuted ? (
             <>
@@ -275,12 +280,13 @@ export const IntroVideo: React.FC<IntroVideoProps> = ({
         </button>
       )}
 
-      {showControls && !autoplayBlocked && !loadFailed && (
+      {showControls && (
         <button
           type="button"
+          data-intro-continue="true"
           onClick={onVideoEnded}
           aria-label="Continue to Vidur"
-          className="intro-continue-button fixed bottom-[max(1.25rem,env(safe-area-inset-bottom))] right-4 sm:right-6 z-40 inline-flex items-center justify-center rounded-full bg-white/90 p-3 text-slate-900 shadow-lg backdrop-blur-md transition-transform hover:scale-105 active:scale-95"
+          className="intro-continue-button fixed bottom-[max(1rem,env(safe-area-inset-bottom))] right-3 sm:bottom-6 sm:right-6 z-50 inline-flex items-center justify-center rounded-full bg-white/90 hover:bg-white p-3 text-slate-900 border border-slate-200/80 shadow-lg backdrop-blur-md transition-transform hover:scale-105 active:scale-95 cursor-pointer"
         >
           <ArrowRight className="h-5 w-5" aria-hidden="true" />
         </button>
