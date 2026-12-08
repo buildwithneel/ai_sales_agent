@@ -338,13 +338,13 @@ export const AICalling: React.FC = () => {
 
     // Try WebSocket connection for instant zero-latency speech turn streaming
     try {
-      const explicitWs = import.meta.env.VITE_WS_URL as string | undefined;
-      const apiBase = import.meta.env.VITE_API_URL as string | undefined;
+      const explicitWs = (import.meta.env.VITE_WS_URL as string | undefined)?.trim();
+      const apiBase = (import.meta.env.VITE_API_URL as string | undefined)?.trim();
       let wsUrl = '';
 
-      if (explicitWs && !explicitWs.includes('vidur-api.onrender.com')) {
+      if (explicitWs) {
         wsUrl = `${explicitWs.replace(/\/+$/, '')}/ws/call/${sessionId}`;
-      } else if (apiBase && !apiBase.includes('vidur-api.onrender.com')) {
+      } else if (apiBase) {
         try {
           const parsed = new URL(apiBase);
           const proto = parsed.protocol === 'https:' ? 'wss:' : 'ws:';

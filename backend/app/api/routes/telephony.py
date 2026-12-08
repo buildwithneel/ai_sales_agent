@@ -2,7 +2,7 @@
 Telephony API Routes for Vidur AI Sales Agent.
 Bridges Twilio PSTN carrier trunking directly to YOUR OWN internal AI infrastructure:
 - TTS: Sarvam Bulbul v4 / Edge-TTS (backend/tts/engine.py)
-- LLM: Local Ollama Gemma 3 4B / Sarvam (backend/ai/brain.py)
+- LLM: Groq Cloud / Anthropic Claude / Sarvam (backend/ai/brain.py)
 - STT: Sarvam Saaras v3 / Faster-Whisper (backend/stt/engine.py)
 - PSTN: Twilio is strictly the carrier pipe (dialer, media streaming & audio delivery)
 """

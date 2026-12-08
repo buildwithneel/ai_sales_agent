@@ -11,7 +11,7 @@ Synthesizes multiple intelligence layers:
 7. Semantic Retrieval (Passive supporting evidence)
 
 Architecture Principle:
-Gemma generates language; Python enforces business rules, boundaries, and validation.
+The configured LLM generates language; Python enforces business rules, boundaries, and validation.
 """
 
 import time

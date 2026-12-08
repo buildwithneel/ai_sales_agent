@@ -1,20 +1,51 @@
-version: '3.8'
-
 services:
+  postgres:
+    image: postgres:15-alpine
+    environment:
+      - POSTGRES_USER=${POSTGRES_USER:-vidur_user}
+      - POSTGRES_PASSWORD=${POSTGRES_PASSWORD:-vidur_password}
+      - POSTGRES_DB=${POSTGRES_DB:-vidur_sales}
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-vidur_user} -d ${POSTGRES_DB:-vidur_sales}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    restart: unless-stopped
+    networks:
+      - ai-sales-network
+
   backend:
     build:
       context: ./backend
       dockerfile: Dockerfile
     ports:
-      - "8000:8000"
+      - "${BACKEND_PORT:-8000}:8000"
     environment:
-      - SARVAM_API_KEY=${SARVAM_API_KEY}
-      - STT_PROVIDER=sarvam
-      - LLM_PROVIDER=ollama
-      - OLLAMA_HOST=http://host.docker.internal:11434
+      - ENVIRONMENT=${ENVIRONMENT:-production}
+      - DISABLE_DEV_MOCK_USER=${DISABLE_DEV_MOCK_USER:-true}
+      - DATABASE_URL=${DATABASE_URL:-postgresql://${POSTGRES_USER:-vidur_user}:${POSTGRES_PASSWORD:-vidur_password}@postgres:5432/${POSTGRES_DB:-vidur_sales}}
+      - SECRET_KEY=${SECRET_KEY:-change-this-secret-key-in-production-min-32-chars}
+      - CORS_ORIGINS=${CORS_ORIGINS:-http://localhost:3000,http://localhost:5173}
+      - AI_PROVIDER=${AI_PROVIDER:-groq}
+      - LLM_PROVIDER=${LLM_PROVIDER:-groq}
+      - GROQ_API_KEY=${GROQ_API_KEY:-}
+      - GROQ_API_KEYS=${GROQ_API_KEYS:-}
+      - GROQ_MODEL=${GROQ_MODEL:-openai/gpt-oss-120b}
+      - CLAUDE_API_KEY=${CLAUDE_API_KEY:-}
+      - SARVAM_API_KEY=${SARVAM_API_KEY:-}
+      - STT_PROVIDER=${STT_PROVIDER:-groq}
+      - TTS_PROVIDER=${TTS_PROVIDER:-groq}
+      - TWILIO_ACCOUNT_SID=${TWILIO_ACCOUNT_SID:-}
+      - TWILIO_AUTH_TOKEN=${TWILIO_AUTH_TOKEN:-}
+      - TWILIO_PHONE_NUMBER=${TWILIO_PHONE_NUMBER:-}
+      - TWILIO_WEBHOOK_BASE_URL=${TWILIO_WEBHOOK_BASE_URL:-}
     volumes:
-      - ./backend:/app
       - backend-recordings:/app/recordings
+    depends_on:
+      postgres:
+        condition: service_healthy
     restart: unless-stopped
     networks:
       - ai-sales-network
@@ -23,13 +54,11 @@ services:
     build:
       context: .
       dockerfile: Dockerfile.frontend
+      args:
+        VITE_API_URL: ${VITE_API_URL:-http://localhost:8000}
+        VITE_WS_URL: ${VITE_WS_URL:-ws://localhost:8000}
     ports:
-      - "5173:5173"
-    environment:
-      - VITE_API_URL=http://localhost:8000
-    volumes:
-      - ./src:/app/src
-      - ./public:/app/public
+      - "${FRONTEND_PORT:-3000}:80"
     depends_on:
       - backend
     restart: unless-stopped
@@ -37,6 +66,7 @@ services:
       - ai-sales-network
 
 volumes:
+  postgres-data:
   backend-recordings:
 
 networks:

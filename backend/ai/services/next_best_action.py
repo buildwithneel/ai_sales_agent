@@ -4,8 +4,8 @@ Next Best Action Service — AI-10.
 Converts multi-layer sales intelligence into ranked, evidence-grounded recommended next actions.
 
 Core Architectural Principle:
-"GEMMA REASONS + PYTHON VALIDATES / ENFORCES POLICY = NEXT BEST ACTION"
-Gemma analyzes available intelligence and proposes candidate actions, rationales, and timing.
+"LLM REASONS + PYTHON VALIDATES / ENFORCES POLICY = NEXT BEST ACTION"
+The configured LLM analyzes available intelligence and proposes candidate actions, rationales, and timing.
 Python deterministically validates action types, verifies evidence grounding, enforces no-contact policies,
 prioritizes unresolved blockers, handles conflict resolution, rejects hallucinations/prompt injections,
 and limits output to a compact, actionable set.
@@ -70,7 +70,7 @@ NO_CONTACT_PATTERNS = [
 class NextBestActionService:
     """
     Production-grade Next Best Action intelligence engine.
-    Combines Gemma reasoning with deterministic Python policy enforcement.
+    Combines LLM reasoning with deterministic Python policy enforcement.
     """
 
     def __init__(
@@ -235,7 +235,7 @@ class NextBestActionService:
         input_data: NextBestActionInput,
     ) -> NextBestActionOutput:
         """
-        Deterministic Policy Enforcement — 'GEMMA REASONS. PYTHON DECIDES.'
+        Deterministic Policy Enforcement — 'LLM REASONS. PYTHON DECIDES.'
 
         Enforces:
         1. Explicit No-Contact / Refusal Policy:

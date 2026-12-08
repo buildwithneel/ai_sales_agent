@@ -39,10 +39,10 @@ class OllamaProvider(BaseAIProvider):
                 raise ValueError("OllamaProvider requires a non-empty model name.")
             model_name = model.strip()
         else:
-            model_name = getattr(config, "AI_MODEL", getattr(config, "OLLAMA_MODEL", "gemma3:4b"))
-            if not model_name or not str(model_name).strip():
+            model_name = (getattr(config, "OLLAMA_MODEL", "") or getattr(config, "AI_MODEL", "") or "").strip()
+            if not model_name or model_name.lower() == "gemma3:4b":
                 raise ValueError(
-                    "OllamaProvider requires a non-empty model name. Set AI_MODEL or OLLAMA_MODEL (e.g. 'gemma3:4b')."
+                    "OllamaProvider requires a non-empty OLLAMA_MODEL or explicit model parameter."
                 )
 
         if host is not None:

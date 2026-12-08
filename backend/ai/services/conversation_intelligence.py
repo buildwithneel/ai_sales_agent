@@ -10,7 +10,7 @@ Extracts structured, evidence-grounded intelligence from sales conversation tran
 - Explicit seller & prospect commitments
 
 Architecture Principles:
-- Gemma generates structured language understanding.
+- The configured LLM generates structured language understanding.
 - Python enforces boundary conditions, validation, and zero qualification leakage.
 - Strict scope boundary: Does NOT perform lead qualification, buying-signal scoring,
   objection classification, or Next Best Action.

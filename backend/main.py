@@ -58,9 +58,9 @@ def main():
     )
     parser.add_argument(
         "--provider", type=str,
-        default=getattr(config, "LLM_PROVIDER", "ollama"),
-        choices=["ollama", "sarvam", "param"],
-        help="LLM provider (default: ollama)"
+        default=getattr(config, "LLM_PROVIDER", "groq"),
+        choices=["groq", "claude", "sarvam", "ollama", "param"],
+        help="LLM provider (default: groq)"
     )
 
     args = parser.parse_args()
@@ -79,13 +79,17 @@ def main():
     print(f"   Goal:      {args.goal}")
     print(f"   Mode:      {'Text' if args.text else 'Voice'}")
     print(f"   Streaming: {'Off' if args.no_stream else 'On'}")
-    provider = getattr(config, "LLM_PROVIDER", "ollama")
-    if provider == "sarvam":
-        model_str = "Sarvam 105B (Cloud API)"
+    provider = getattr(config, "LLM_PROVIDER", "groq")
+    if provider == "groq":
+        model_str = f"Groq Cloud ({config.GROQ_MODEL})"
+    elif provider in ("claude", "anthropic"):
+        model_str = f"Anthropic Claude ({config.CLAUDE_MODEL})"
+    elif provider == "sarvam":
+        model_str = f"Sarvam ({config.SARVAM_LLM_MODEL})"
     elif provider == "param":
         model_str = f"Param-1-7B (HF {config.PARAM_MODEL_ID})"
     else:
-        model_str = f"Ollama ({config.OLLAMA_MODEL})"
+        model_str = f"Ollama ({config.OLLAMA_MODEL or 'unconfigured'})"
     print(f"   Provider:  {provider}")
     print(f"   Model:     {model_str}")
 

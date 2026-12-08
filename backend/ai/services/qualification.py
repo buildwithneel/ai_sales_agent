@@ -10,8 +10,8 @@ Evaluates prospect qualification against defined multi-dimensional criteria:
 6. DECISION_PROCESS
 
 Core Architectural Principle:
-"GEMMA REASONS. PYTHON DECIDES."
-Gemma extracts dimension evaluations, factual evidence, and explanations.
+"LLM REASONS. PYTHON DECIDES."
+The configured LLM extracts dimension evaluations, factual evidence, and explanations.
 Python deterministically verifies and enforces the final qualification status.
 
 Strict Scope Boundary:
@@ -182,7 +182,7 @@ class QualificationService:
         input_data: QualificationInput,
     ) -> QualificationOutput:
         """
-        Deterministic Rule Engine — 'GEMMA REASONS. PYTHON DECIDES.'
+        Deterministic Rule Engine — 'LLM REASONS. PYTHON DECIDES.'
 
         Enforces:
         1. All 6 dimensions must exist.
@@ -280,7 +280,7 @@ class QualificationService:
         else:
             determined_status = "UNKNOWN"
 
-        # 4. Enforce Python verdict over Gemma's raw output
+        # 4. Enforce Python verdict over LLM's raw output
         output.overall_status = determined_status
 
         # 5. Formulate descriptive qualification gaps (strictly descriptive, no next-best actions)

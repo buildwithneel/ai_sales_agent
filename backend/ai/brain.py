@@ -271,7 +271,7 @@ class AIBrain:
             engine.load()
             self._model_warmed = True
             print(f"[AI] Local model warmed up.")
-        elif provider == "ollama":
+        elif provider == "ollama" and getattr(config, "OLLAMA_MODEL", ""):
             try:
                 print(f"[AI] Warming up {config.OLLAMA_MODEL}...")
                 t0 = time.time()
@@ -376,9 +376,12 @@ class AIBrain:
                 if self._has_claude_keys():
                     print(f"[AI] Groq dynamic pitch generation notice ({e}), falling back to Claude...")
                     provider = "claude"
-                else:
-                    print(f"[AI] Groq dynamic pitch generation notice ({e}), falling back to local Ollama...")
+                elif getattr(config, "OLLAMA_MODEL", ""):
+                    print(f"[AI] Groq dynamic pitch generation notice ({e}), falling back to Ollama...")
                     provider = "ollama"
+                else:
+                    print(f"[AI] Groq dynamic pitch generation notice ({e}), using personalized fallback.")
+                    provider = "fallback"
 
         if provider in ("claude", "anthropic"):
             try:
@@ -392,8 +395,12 @@ class AIBrain:
                     print(f"[AI] Dynamically generated Claude pitch ({language}): {cleaned}")
                     return cleaned
             except Exception as e:
-                print(f"[AI] Claude dynamic pitch generation notice ({e}), falling back to local Ollama...")
-                provider = "ollama"
+                if getattr(config, "OLLAMA_MODEL", ""):
+                    print(f"[AI] Claude dynamic pitch generation notice ({e}), falling back to Ollama...")
+                    provider = "ollama"
+                else:
+                    print(f"[AI] Claude dynamic pitch generation notice ({e}), using personalized fallback.")
+                    provider = "fallback"
 
         if provider == "sarvam" and getattr(config, "HAS_SARVAM_KEY", False):
             try:
@@ -409,7 +416,7 @@ class AIBrain:
                     return cleaned
             except Exception as e:
                 print(f"[AI] Sarvam dynamic pitch generation notice ({e}), using personalized fallback.")
-        elif provider == "ollama":
+        elif provider == "ollama" and getattr(config, "OLLAMA_MODEL", ""):
             try:
                 client = self._get_client()
                 resp = client.chat(
@@ -560,9 +567,11 @@ class AIBrain:
                 if self._has_claude_keys():
                     print(f"[AI] Groq streaming notice ({e}). Falling back to Anthropic Claude...")
                     provider = "claude"
-                else:
-                    print(f"[AI] Groq streaming notice ({e}). Falling back to local Ollama...")
+                elif getattr(config, "OLLAMA_MODEL", ""):
+                    print(f"[AI] Groq streaming notice ({e}). Falling back to Ollama...")
                     provider = "ollama"
+                else:
+                    raise RuntimeError(f"Groq streaming failed and no fallback LLM provider is configured: {e}") from e
 
         if provider in ("claude", "anthropic"):
             yielded_any = False
@@ -579,10 +588,13 @@ class AIBrain:
                         yield token
                 return
             except Exception as e:
-                print(f"[AI] Claude streaming notice ({e})." + (" Falling back to local Ollama..." if not yielded_any else ""))
+                print(f"[AI] Claude streaming notice ({e}).")
                 if yielded_any:
                     return
-                provider = "ollama"
+                if getattr(config, "OLLAMA_MODEL", ""):
+                    provider = "ollama"
+                else:
+                    raise RuntimeError(f"Claude streaming failed and no fallback LLM provider is configured: {e}") from e
 
         if provider == "sarvam" and getattr(config, "HAS_SARVAM_KEY", False):
             from sarvamai import SarvamAI
@@ -609,7 +621,7 @@ class AIBrain:
             for token in engine.stream_chat(messages):
                 yield token
 
-        else:  # "ollama" fallback
+        elif provider == "ollama" and getattr(config, "OLLAMA_MODEL", ""):
             client = self._get_client()
             stream = client.chat(
                 model=config.OLLAMA_MODEL,
@@ -627,6 +639,8 @@ class AIBrain:
                 token = chunk["message"]["content"]
                 if token:
                     yield token
+        else:
+            raise RuntimeError(f"No active LLM provider available for '{provider}'. Configure GROQ_API_KEY or CLAUDE_API_KEY.")
 
     # ─── Streaming response (main voice pipeline) ────────────────────
 
@@ -711,7 +725,7 @@ class AIBrain:
         }
         target_name, script_note = lang_script_guide.get(language, ("English", "natural spoken English"))
 
-        # Calibrate API LLM output to match local Gemma 3 4B's natural, concise phone-call style
+        # Calibrate API LLM output for natural, concise phone-call style
         system_prompt += (
             f"\n\n**SPOKEN VOICE CALIBRATION (STRICT):**\n"
             f"- You are {self.agent_name}, calling on behalf of Vidur AI to speak with {self.company_name}.\n"

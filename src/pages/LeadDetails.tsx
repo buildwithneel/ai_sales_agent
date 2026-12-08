@@ -81,9 +81,10 @@ export const LeadDetails: React.FC = () => {
     const fetchBackendLead = async () => {
       if (!currentLeadId) return;
       try {
+        const apiBase = ((import.meta.env.VITE_API_URL as string) || 'http://localhost:8000').replace(/\/+$/, '');
         const backendUrls = [
           `/api/leads/${encodeURIComponent(currentLeadId)}`,
-          `http://localhost:8000/api/leads/${encodeURIComponent(currentLeadId)}`
+          `${apiBase}/api/leads/${encodeURIComponent(currentLeadId)}`
         ];
         for (const url of backendUrls) {
           try {

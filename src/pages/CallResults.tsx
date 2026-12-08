@@ -80,7 +80,8 @@ export const CallResults: React.FC = () => {
 
     // Also synchronize live call from backend if activeCallId is 'latest' or starts with 'call-snap'
     if (activeCallId === 'latest' || activeCallId.startsWith('call-snap') || activeCallId.includes('razorpay')) {
-      fetch('http://localhost:8000/api/calls/latest')
+      const apiBase = ((import.meta.env.VITE_API_URL as string) || 'http://localhost:8000').replace(/\/+$/, '');
+      fetch(`${apiBase}/api/calls/latest`)
         .then((res) => (res.ok ? res.json() : null))
         .then((json) => {
           if (json?.call && (json.call.companyName || json.call.transcript?.length)) {

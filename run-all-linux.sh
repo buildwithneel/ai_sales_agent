@@ -4,7 +4,7 @@
 # =============================================================================
 # This script:
 # 1. Checks dependencies (Python, Node.js, npm)
-# 2. Sets up Ollama with Gemma 3 model
+# 2. Verifies Cloud AI provider configuration (Groq / Claude / Sarvam)
 # 3. Sets up Python virtual environment & dependencies
 # 4. Configures database (PostgreSQL with seamless SQLite fallback)
 # 5. Initializes database schema, default users, seeds & migrations
@@ -107,59 +107,24 @@ fi
 echo ""
 
 # =============================================================================
-# 2. Setup Ollama
+# 2. Verify Cloud AI Provider Configuration
 # =============================================================================
 
-echo -e "${BLUE}[2/7] Setting up Ollama...${NC}"
+echo -e "${BLUE}[2/7] Checking AI provider configuration...${NC}"
 echo ""
 
-if check_command ollama; then
-    print_status "Ollama is installed"
-    
-    # Check if Ollama is running
-    if curl -s http://localhost:11434/api/tags > /dev/null 2>&1; then
-        print_status "Ollama service is running"
-    else
-        print_info "Starting Ollama service..."
-        nohup ollama serve > "$LOG_DIR/ollama.log" 2>&1 &
-        OLLAMA_PID=$!
-        echo $OLLAMA_PID > "$LOG_DIR/ollama.pid"
-        
-        # Wait up to 10 seconds for Ollama
-        for i in {1..10}; do
-            if curl -s http://localhost:11434/api/tags > /dev/null 2>&1; then
-                break
-            fi
-            sleep 1
-        done
-        
-        if curl -s http://localhost:11434/api/tags > /dev/null 2>&1; then
-            print_status "Ollama service started (PID: $OLLAMA_PID)"
-        else
-            print_warning "Failed to verify Ollama service startup. Continuing..."
-        fi
-    fi
-    
-    # Check if Gemma model is available
-    if ollama list 2>/dev/null | grep -q "gemma3:4b"; then
-        print_status "Gemma 3 4B model is available"
-    else
-        print_info "Pulling Gemma 3 4B model (this may take a few minutes)..."
-        ollama pull gemma3:4b || print_warning "Failed to pull gemma3:4b. Continuing..."
-        print_status "Gemma 3 4B model ready"
-    fi
-else
-    print_info "Ollama not found. Attempting installation..."
-    if curl -fsSL https://ollama.com/install.sh | sh 2>/dev/null; then
-        print_status "Ollama installed successfully"
-        nohup ollama serve > "$LOG_DIR/ollama.log" 2>&1 &
-        OLLAMA_PID=$!
-        echo $OLLAMA_PID > "$LOG_DIR/ollama.pid"
-        sleep 4
-        ollama pull gemma3:4b || true
-    else
-        print_warning "Could not auto-install Ollama. Local LLM will be skipped or will use fallback."
-    fi
+ACTIVE_AI_PROVIDER="${AI_PROVIDER:-${LLM_PROVIDER:-groq}}"
+if [ -f "$BACKEND_DIR/.env" ]; then
+    set -a
+    # shellcheck disable=SC1091
+    source "$BACKEND_DIR/.env" 2>/dev/null || true
+    set +a
+    ACTIVE_AI_PROVIDER="${AI_PROVIDER:-${LLM_PROVIDER:-groq}}"
+fi
+
+print_status "Configured AI provider: $ACTIVE_AI_PROVIDER"
+if [ "$ACTIVE_AI_PROVIDER" = "groq" ] && [ -z "${GROQ_API_KEY:-}" ] && [ -z "${GROQ_API_KEYS:-}" ]; then
+    print_warning "GROQ_API_KEY is not set in backend/.env. Set GROQ_API_KEY for live Cloud LLM calls."
 fi
 
 echo ""
@@ -324,7 +289,12 @@ if [ -f "$BACKEND_DIR/seed_discovery_leads.py" ]; then
     print_status "Discovery leads & demo organizations verified"
 fi
 
-# 4. Apply schema migrations
+# 4. Apply Alembic & schema migrations
+if [ -f "$BACKEND_DIR/alembic.ini" ]; then
+    print_info "Applying Alembic migrations..."
+    python -m alembic upgrade head || print_warning "Alembic upgrade notice; init_db will verify schema."
+fi
+
 if [ -f "$BACKEND_DIR/run_migrations.py" ]; then
     print_info "Applying schema migrations..."
     python run_migrations.py
@@ -548,7 +518,7 @@ echo -e "${GREEN}========================================${NC}"
 echo ""
 echo -e "${BLUE}Service Status:${NC}"
 echo -e "  Database:             ${GREEN}$DB_ENGINE_NAME${NC} ($ACTIVE_DB_URL)"
-echo -e "  Ollama (Gemma 3 4B):  ${GREEN}Running${NC} at http://localhost:11434"
+echo -e "  AI Provider:          ${GREEN}${ACTIVE_AI_PROVIDER:-groq}${NC}"
 echo -e "  Backend API:          ${GREEN}Running${NC} at http://localhost:8000"
 echo -e "  Frontend UI:          ${GREEN}Running${NC} at http://localhost:$FRONTEND_PORT"
 echo -e "  Twilio Carrier Tunnel:${GREEN} ${TUNNEL_URL:-"Active (PID: $TUNNEL_PID)"}${NC} (localhost.run)"

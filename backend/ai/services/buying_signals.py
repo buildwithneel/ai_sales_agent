@@ -6,8 +6,8 @@ evaluate signal strength, extract and classify objections, gauge severity,
 track resolution status, and compile unresolved prospect concerns.
 
 Core Architectural Principle:
-"GEMMA REASONS. PYTHON DECIDES."
-Gemma extracts observable signals, objections, grounded quotes, and conversational nuance.
+"LLM REASONS. PYTHON DECIDES."
+The configured LLM extracts observable signals, objections, grounded quotes, and conversational nuance.
 Python deterministically verifies attribution, cleans injection attempts, enforces
 resolution logic, computes overall signal strength, and guarantees scope boundaries.
 
@@ -136,7 +136,7 @@ class BuyingSignalsObjectionsService:
         input_data: BuyingSignalsObjectionsInput,
     ) -> BuyingSignalsObjectionsOutput:
         """
-        Deterministic Rule Engine — 'GEMMA REASONS. PYTHON DECIDES.'
+        Deterministic Rule Engine — 'LLM REASONS. PYTHON DECIDES.'
 
         Enforces:
         1. Prompt Injection Scrubbing:

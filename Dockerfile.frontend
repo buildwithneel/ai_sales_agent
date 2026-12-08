@@ -1,18 +1,38 @@
-FROM node:18-alpine
+# Stage 1: Build production Vite bundle
+FROM node:20-alpine AS builder
 
 WORKDIR /app
 
-# Copy package files
-COPY package*.json ./
+ARG VITE_API_URL=http://localhost:8000
+ARG VITE_WS_URL=ws://localhost:8000
+ENV VITE_API_URL=$VITE_API_URL
+ENV VITE_WS_URL=$VITE_WS_URL
 
-# Install dependencies
+COPY package*.json ./
 RUN npm ci
 
-# Copy application code
 COPY . .
+RUN npm run build
 
-# Expose port
-EXPOSE 5173
+# Stage 2: Serve static assets with Nginx (SPA fallback)
+FROM nginx:1.27-alpine
 
-# Run development server
-CMD ["npm", "run", "dev", "--", "--host"]
+RUN printf 'server {\n\
+    listen 80;\n\
+    server_name _;\n\
+    root /usr/share/nginx/html;\n\
+    index index.html;\n\
+    location /assets/ {\n\
+        add_header Cache-Control "public, max-age=31536000, immutable";\n\
+        try_files $uri =404;\n\
+    }\n\
+    location / {\n\
+        try_files $uri $uri/ /index.html;\n\
+    }\n\
+}\n' > /etc/nginx/conf.d/default.conf
+
+COPY --from=builder /app/dist /usr/share/nginx/html
+
+EXPOSE 80
+
+CMD ["nginx", "-g", "daemon off;"]

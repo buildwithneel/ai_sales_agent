@@ -3,11 +3,11 @@
  */
 
 function getApiBaseUrl(): string {
-  const envUrl = import.meta.env.VITE_API_URL;
-  if (!envUrl || envUrl.includes('vidur-api.onrender.com')) {
+  const envUrl = import.meta.env.VITE_API_URL as string | undefined;
+  if (!envUrl || !envUrl.trim()) {
     return 'http://localhost:8000';
   }
-  return envUrl.replace(/\/+$/, '');
+  return envUrl.trim().replace(/\/+$/, '');
 }
 
 function getStoredAuthToken(): string | null {

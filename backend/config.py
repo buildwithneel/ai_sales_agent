@@ -96,31 +96,35 @@ SARVAM_LANG_MAP = {
 }
 
 # ─── LLM & AI Provider Config ─────────────────────────────────────────
-# Primary AI Provider across Voice & Non-Call Tasks: Groq Cloud (with Claude/Ollama fallback)
+# Primary AI Provider across Voice & Non-Call Tasks: Groq Cloud (with Claude/Sarvam fallback)
 LLM_PROVIDER = os.getenv("LLM_PROVIDER", "groq").strip().lower()
 AI_PROVIDER = os.getenv("AI_PROVIDER", "groq").strip().lower()
 SARVAM_LLM_MODEL = os.getenv("SARVAM_LLM_MODEL", "sarvam-105b")
+
+# Optional Ollama configuration (only used if AI_PROVIDER=ollama and OLLAMA_MODEL is explicitly set)
+OLLAMA_MODEL = os.getenv("OLLAMA_MODEL", "").strip()
+OLLAMA_HOST = os.getenv("OLLAMA_HOST", "http://localhost:11434")
+OLLAMA_TEMPERATURE = float(os.getenv("OLLAMA_TEMPERATURE", "0.5"))
+OLLAMA_NUM_CTX = int(os.getenv("OLLAMA_NUM_CTX", "8192"))
+OLLAMA_NUM_GPU = int(os.getenv("OLLAMA_NUM_GPU", "99"))
 
 # AI Model defaults to Groq openai/gpt-oss-120b when AI_PROVIDER=groq
 if AI_PROVIDER == "groq":
     _default_ai_model = GROQ_MODEL
 elif AI_PROVIDER in ("claude", "anthropic"):
     _default_ai_model = CLAUDE_MODEL
+elif AI_PROVIDER == "sarvam":
+    _default_ai_model = SARVAM_LLM_MODEL
+elif AI_PROVIDER == "ollama" and OLLAMA_MODEL:
+    _default_ai_model = OLLAMA_MODEL
 else:
-    _default_ai_model = "gemma3:4b"
+    _default_ai_model = GROQ_MODEL
 AI_MODEL = os.getenv("AI_MODEL", _default_ai_model)
 AI_TEMPERATURE = float(os.getenv("AI_TEMPERATURE", "0.5"))
 AI_TIMEOUT = float(os.getenv("AI_TIMEOUT", "60.0"))
 
 # Param-1-7B HuggingFace Model ID (alternative local model)
 PARAM_MODEL_ID = "arunvenkat17/Param-1-7B-GodMode-4bit"
-
-# Ollama configuration for local Gemma model
-OLLAMA_MODEL = os.getenv("OLLAMA_MODEL", "gemma3:4b")  # Gemma 3 4B - lightweight and fast
-OLLAMA_HOST = os.getenv("OLLAMA_HOST", "http://localhost:11434")
-OLLAMA_TEMPERATURE = float(os.getenv("OLLAMA_TEMPERATURE", "0.5"))
-OLLAMA_NUM_CTX = int(os.getenv("OLLAMA_NUM_CTX", "8192"))  # Increased to 8K for better context
-OLLAMA_NUM_GPU = int(os.getenv("OLLAMA_NUM_GPU", "99"))   # All layers on GPU
 
 # ─── Streaming Pipeline ──────────────────────────────────────────────
 # Enables LLM → TTS sentence-level streaming:
