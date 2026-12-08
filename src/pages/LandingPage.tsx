@@ -16,12 +16,22 @@ import { Bot, ArrowRight, PhoneCall, Sparkles, CheckCircle2 } from 'lucide-react
 import { useI18n } from '../i18n/i18nContext';
 import { LanguageSelector } from '../components/ui/LanguageSelector';
 import { useAuth } from '../context/AuthContext';
+import { CurtainIntro } from '../components/intro/CurtainIntro';
+
+// Resets automatically on browser refresh, while avoiding re-blocking SPA back navigation.
+let introCompletedInSession = false;
 
 export const LandingPage: React.FC = () => {
   const navigate = useNavigate();
   const { t } = useI18n();
   const { isAuthenticated } = useAuth();
   const [activeTab, setActiveTab] = useState('discovery');
+  const [showIntro, setShowIntro] = useState(() => !introCompletedInSession);
+
+  const handleIntroComplete = () => {
+    introCompletedInSession = true;
+    setShowIntro(false);
+  };
 
   const handleLaunchWorkstation = (targetPath = '/dashboard') => {
     if (isAuthenticated) {
@@ -33,6 +43,9 @@ export const LandingPage: React.FC = () => {
 
   return (
     <div className="min-h-screen bg-app text-foreground relative overflow-hidden select-none">
+      {showIntro && <CurtainIntro onComplete={handleIntroComplete} />}
+
+      <div aria-hidden={showIntro}>
       {/* Background Spotlight Beam */}
       <SpotlightCursor />
 
@@ -224,6 +237,7 @@ export const LandingPage: React.FC = () => {
           </button>
         </div>
       </footer>
+      </div>
     </div>
   );
 };
