@@ -11,6 +11,7 @@ interface BusinessContextValue {
   setActiveBusinessId: (businessId: string) => void;
   refreshBusinesses: () => Promise<BackendBusiness[]>;
   registerBusiness: (payload: BusinessCreatePayload) => Promise<BackendBusiness>;
+  updateBusiness: (businessId: string, payload: BusinessCreatePayload) => Promise<BackendBusiness>;
   retryAnalysis: (businessId: string) => Promise<BackendBusiness>;
 }
 
@@ -152,6 +153,19 @@ export const BusinessProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     [token, setActiveBusinessId]
   );
 
+  const updateBusiness = useCallback(
+    async (businessId: string, payload: BusinessCreatePayload): Promise<BackendBusiness> => {
+      if (!token) {
+        throw new Error('Authentication required to update a business.');
+      }
+      const updated = await businessService.updateBusiness(token, businessId, payload, true);
+      setBusinesses((prev) => prev.map((b) => (b.id === businessId ? updated : b)));
+      setActiveBusinessId(updated.id);
+      return updated;
+    },
+    [token, setActiveBusinessId]
+  );
+
   const retryAnalysis = useCallback(
     async (businessId: string): Promise<BackendBusiness> => {
       if (!token) {
@@ -174,6 +188,7 @@ export const BusinessProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         setActiveBusinessId,
         refreshBusinesses,
         registerBusiness,
+        updateBusiness,
         retryAnalysis,
       }}
     >

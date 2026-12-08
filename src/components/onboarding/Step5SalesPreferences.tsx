@@ -85,7 +85,7 @@ export const Step5SalesPreferences: React.FC<Step5SalesPreferencesProps> = ({
       </div>
 
       {/* Section 1: Language Configuration */}
-      <div className="space-y-4 p-4 bg-surface-1/60 rounded-xl border border-border-default">
+      <div className="space-y-4 p-4 bg-surface-1 rounded-xl border border-border-default">
         <div className="flex items-center gap-2 text-foreground font-semibold text-body">
           <Languages className="w-4 h-4 text-primary" />
           <span>Voice Synthesis & Language Engines</span>
@@ -123,7 +123,7 @@ export const Step5SalesPreferences: React.FC<Step5SalesPreferencesProps> = ({
                 );
               })}
             </div>
-            <p className="text-[11px] text-foreground-tertiary">
+            <p className="text-[11px] text-foreground-secondary">
               Agent detects when prospect switches languages and seamlessly shifts dialect.
             </p>
           </div>
@@ -156,8 +156,8 @@ export const Step5SalesPreferences: React.FC<Step5SalesPreferencesProps> = ({
                     </span>
                     {isSelected && <Check className="w-3.5 h-3.5 text-primary shrink-0" />}
                   </div>
-                  <p className="text-[11px] text-foreground-tertiary leading-relaxed">{dem.desc}</p>
-                  <div className="pt-1 text-[10px] italic text-foreground-secondary bg-surface-elevated/40 p-2 rounded border border-border-subtle">
+                  <p className="text-[11px] text-foreground-secondary leading-relaxed">{dem.desc}</p>
+                  <div className="pt-1 text-[10px] italic text-foreground-secondary bg-surface-muted p-2 rounded border border-border-subtle">
                     <span className="not-italic font-semibold text-primary">Sample Delivery: </span>
                     {dem.sampleQuote}
                   </div>
@@ -169,7 +169,7 @@ export const Step5SalesPreferences: React.FC<Step5SalesPreferencesProps> = ({
       </div>
 
       {/* Section 3: Calling Windows & Timezone */}
-      <div className="space-y-4 p-4 bg-surface-1/60 rounded-xl border border-border-default">
+      <div className="space-y-4 p-4 bg-surface-1 rounded-xl border border-border-default">
         <div className="flex items-center gap-2 text-foreground font-semibold text-body">
           <Clock className="w-4 h-4 text-signal-high" />
           <span>Telephony Calling Windows & Compliance</span>

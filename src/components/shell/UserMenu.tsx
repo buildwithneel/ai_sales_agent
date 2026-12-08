@@ -132,7 +132,7 @@ export const UserMenu: React.FC<UserMenuProps> = ({ onOpenShortcuts }) => {
                 className="w-full flex items-center gap-2.5 px-2.5 py-1.5 rounded-md text-xs text-foreground-secondary hover:text-foreground hover:bg-surface-hover transition-colors text-left"
               >
                 <Building2 className="w-4 h-4 text-foreground-tertiary shrink-0" />
-                <span>Business Settings</span>
+                <span>{t.businessRegistration?.editBusiness || 'Edit Business'}</span>
               </button>
 
               <button

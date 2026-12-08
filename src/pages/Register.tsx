@@ -77,14 +77,14 @@ export const Register: React.FC = () => {
             <h3 className="text-lg font-semibold text-foreground">
               {t.auth?.registerTitle || 'Create your Vidur Account'}
             </h3>
-            <p className="text-xs text-foreground-tertiary">
+            <p className="text-xs text-foreground-secondary">
               {t.auth?.registerSubtitle || 'Create an account, then register your business workspace'}
             </p>
           </div>
 
           {error && (
             <div
-              className="flex items-start gap-3 px-4 py-3 rounded-lg border bg-red-500/10 border-red-500/30 text-red-400 text-sm"
+              className="flex items-start gap-3 px-4 py-3 rounded-lg border bg-red-50 dark:bg-red-500/10 border-red-300 dark:border-red-500/30 text-red-700 dark:text-red-300 text-sm font-medium"
               role="alert"
               aria-live="assertive"
             >

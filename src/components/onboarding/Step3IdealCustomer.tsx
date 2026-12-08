@@ -347,7 +347,7 @@ export const Step3IdealCustomer: React.FC<Step3IdealCustomerProps> = ({
                 <div
                   className={`w-4 h-4 rounded flex items-center justify-center text-[10px] shrink-0 border ${
                     isSelected
-                      ? 'bg-signal-high text-background border-signal-high font-bold'
+                      ? 'bg-signal-high text-white border-signal-high font-bold'
                       : 'border-border-default'
                   }`}
                 >

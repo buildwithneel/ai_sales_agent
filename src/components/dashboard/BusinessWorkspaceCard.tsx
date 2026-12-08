@@ -14,6 +14,7 @@ import {
   Languages,
   MessageSquare,
   Target,
+  Edit3,
 } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import { BackendBusiness } from '../../types/business';
@@ -61,7 +62,7 @@ export const BusinessWorkspaceCard: React.FC<BusinessWorkspaceCardProps> = ({
     }
     if (status === 'ready') {
       return (
-        <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-mono font-semibold bg-emerald-500/15 text-emerald-600 dark:text-emerald-300 border border-emerald-500/30">
+        <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-mono font-semibold bg-emerald-50 dark:bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border border-emerald-300 dark:border-emerald-500/30">
           <CheckCircle2 className="w-3.5 h-3.5" />
           <span>{t.businessRegistration?.statusReady || 'Ready'}</span>
         </span>
@@ -69,7 +70,7 @@ export const BusinessWorkspaceCard: React.FC<BusinessWorkspaceCardProps> = ({
     }
     if (status === 'failed') {
       return (
-        <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-mono font-semibold bg-red-500/15 text-red-600 dark:text-red-300 border border-red-500/30">
+        <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-mono font-semibold bg-red-50 dark:bg-red-500/15 text-red-700 dark:text-red-300 border border-red-300 dark:border-red-500/30">
           <AlertTriangle className="w-3.5 h-3.5" />
           <span>{t.businessRegistration?.statusFailed || 'Failed'}</span>
         </span>
@@ -107,7 +108,7 @@ export const BusinessWorkspaceCard: React.FC<BusinessWorkspaceCardProps> = ({
               </p>
             )}
 
-            <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-foreground-tertiary pt-1">
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-foreground-secondary pt-1">
               {business.website && (
                 <span className="inline-flex items-center gap-1 font-mono">
                   <Globe className="w-3.5 h-3.5" />
@@ -156,6 +157,15 @@ export const BusinessWorkspaceCard: React.FC<BusinessWorkspaceCardProps> = ({
           <Button
             variant="secondary"
             size="sm"
+            onClick={() => navigate(`/business/onboarding?edit=${encodeURIComponent(business.id)}`)}
+            leftIcon={<Edit3 className="w-3.5 h-3.5" />}
+          >
+            {t.businessRegistration?.editBusiness || 'Edit Business'}
+          </Button>
+
+          <Button
+            variant="secondary"
+            size="sm"
             onClick={() => navigate('/business/onboarding')}
             leftIcon={<Plus className="w-3.5 h-3.5" />}
           >
@@ -166,8 +176,8 @@ export const BusinessWorkspaceCard: React.FC<BusinessWorkspaceCardProps> = ({
 
       {/* Saved Business Configuration Summary */}
       <div className="grid grid-cols-1 md:grid-cols-3 gap-3 text-xs">
-        <div className="p-3 rounded-lg bg-surface-1/70 border border-border-subtle space-y-1">
-          <div className="text-[10px] font-mono uppercase text-foreground-tertiary">
+        <div className="p-3 rounded-lg bg-surface-1 border border-border-default space-y-1">
+          <div className="text-[10px] font-mono uppercase text-foreground-secondary font-semibold">
             {t.businessRegistration?.productsLabel || 'Products & Services'}
           </div>
           <div className="font-semibold text-foreground">
@@ -176,14 +186,14 @@ export const BusinessWorkspaceCard: React.FC<BusinessWorkspaceCardProps> = ({
               : '—'}
           </div>
           {business.pricing_model && (
-            <div className="text-foreground-tertiary capitalize">
+            <div className="text-foreground-secondary capitalize">
               {t.businessRegistration?.pricingLabel || 'Pricing Model'}: {business.pricing_model}
             </div>
           )}
         </div>
 
-        <div className="p-3 rounded-lg bg-surface-1/70 border border-border-subtle space-y-1">
-          <div className="text-[10px] font-mono uppercase text-foreground-tertiary flex items-center gap-1">
+        <div className="p-3 rounded-lg bg-surface-1 border border-border-default space-y-1">
+          <div className="text-[10px] font-mono uppercase text-foreground-secondary font-semibold flex items-center gap-1">
             <Target className="w-3 h-3 text-primary" />
             <span>{t.businessRegistration?.targetRegionsLabel || 'Target Regions'}</span>
           </div>
@@ -193,21 +203,21 @@ export const BusinessWorkspaceCard: React.FC<BusinessWorkspaceCardProps> = ({
               : business.operating_regions?.join(', ') || '—'}
           </div>
           {business.ideal_customer?.buyer_personas?.length ? (
-            <div className="text-foreground-tertiary truncate">
+            <div className="text-foreground-secondary truncate">
               {business.ideal_customer.buyer_personas.join(', ')}
             </div>
           ) : null}
         </div>
 
-        <div className="p-3 rounded-lg bg-surface-1/70 border border-border-subtle space-y-1">
-          <div className="text-[10px] font-mono uppercase text-foreground-tertiary flex items-center gap-1">
+        <div className="p-3 rounded-lg bg-surface-1 border border-border-default space-y-1">
+          <div className="text-[10px] font-mono uppercase text-foreground-secondary font-semibold flex items-center gap-1">
             <Languages className="w-3 h-3 text-primary" />
             <span>{t.businessRegistration?.languagesLabel || 'Languages'} & {t.businessRegistration?.salesToneLabel || 'Sales Tone'}</span>
           </div>
           <div className="font-semibold text-foreground capitalize">
             {business.sales_preferences?.tone || 'consultative'}
           </div>
-          <div className="text-foreground-tertiary flex items-center gap-1">
+          <div className="text-foreground-secondary flex items-center gap-1">
             <MessageSquare className="w-3 h-3 shrink-0" />
             <span>
               {business.sales_preferences?.languages?.length
@@ -219,7 +229,7 @@ export const BusinessWorkspaceCard: React.FC<BusinessWorkspaceCardProps> = ({
       </div>
 
       {/* AI Business Analysis Status & Result */}
-      <div className="p-4 rounded-xl bg-surface-1/80 border border-border-default space-y-3">
+      <div className="p-4 rounded-xl bg-surface-1 border border-border-default space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-2">
             <Sparkles className="w-4 h-4 text-primary" />
@@ -275,7 +285,7 @@ export const BusinessWorkspaceCard: React.FC<BusinessWorkspaceCardProps> = ({
         {status === 'ready' && analysis && (
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3 pt-1 text-xs">
             <div className="p-3 rounded-lg bg-surface-0 border border-border-subtle space-y-1.5">
-              <div className="text-[10px] font-mono uppercase text-foreground-tertiary">
+              <div className="text-[10px] font-mono uppercase text-foreground-secondary font-semibold">
                 {t.businessRegistration?.idealCustomerLabel || 'Ideal Customer Profile'}
               </div>
               <p className="text-foreground-secondary leading-relaxed">
@@ -293,7 +303,7 @@ export const BusinessWorkspaceCard: React.FC<BusinessWorkspaceCardProps> = ({
             </div>
 
             <div className="p-3 rounded-lg bg-surface-0 border border-border-subtle space-y-1.5">
-              <div className="text-[10px] font-mono uppercase text-foreground-tertiary">
+              <div className="text-[10px] font-mono uppercase text-foreground-secondary font-semibold">
                 {t.businessRegistration?.buyerPersonasLabel || 'Buyer Personas'}
               </div>
               <ul className="space-y-1 text-foreground-secondary">
@@ -309,7 +319,7 @@ export const BusinessWorkspaceCard: React.FC<BusinessWorkspaceCardProps> = ({
             </div>
 
             <div className="p-3 rounded-lg bg-surface-0 border border-border-subtle space-y-1.5">
-              <div className="text-[10px] font-mono uppercase text-foreground-tertiary">
+              <div className="text-[10px] font-mono uppercase text-foreground-secondary font-semibold">
                 {t.businessRegistration?.valuePropsLabel || 'Value Propositions'}
               </div>
               <ul className="space-y-1 text-foreground-secondary">
@@ -323,7 +333,7 @@ export const BusinessWorkspaceCard: React.FC<BusinessWorkspaceCardProps> = ({
 
             {(analysis.positive_buying_signals || []).length > 0 && (
               <div className="p-3 rounded-lg bg-surface-0 border border-border-subtle space-y-1.5">
-                <div className="text-[10px] font-mono uppercase text-foreground-tertiary">
+                <div className="text-[10px] font-mono uppercase text-foreground-secondary font-semibold">
                   {t.businessRegistration?.buyingSignalsLabel || 'Buying Signals'}
                 </div>
                 <ul className="space-y-1 text-foreground-secondary">
@@ -336,7 +346,7 @@ export const BusinessWorkspaceCard: React.FC<BusinessWorkspaceCardProps> = ({
 
             {(analysis.customer_pain_points || []).length > 0 && (
               <div className="p-3 rounded-lg bg-surface-0 border border-border-subtle space-y-1.5">
-                <div className="text-[10px] font-mono uppercase text-foreground-tertiary">
+                <div className="text-[10px] font-mono uppercase text-foreground-secondary font-semibold">
                   {t.businessRegistration?.painPointsLabel || 'Customer Pain Points'}
                 </div>
                 <ul className="space-y-1 text-foreground-secondary">
@@ -349,7 +359,7 @@ export const BusinessWorkspaceCard: React.FC<BusinessWorkspaceCardProps> = ({
 
             {(analysis.recommended_discovery_questions || []).length > 0 && (
               <div className="p-3 rounded-lg bg-surface-0 border border-border-subtle space-y-1.5">
-                <div className="text-[10px] font-mono uppercase text-foreground-tertiary">
+                <div className="text-[10px] font-mono uppercase text-foreground-secondary font-semibold">
                   {t.businessRegistration?.discoveryQuestionsLabel || 'Discovery Questions'}
                 </div>
                 <ul className="space-y-1 text-foreground-secondary">

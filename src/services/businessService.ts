@@ -76,6 +76,26 @@ export const businessService = {
     return res.json();
   },
 
+  async updateBusiness(
+    token: string | null,
+    businessId: string,
+    payload: BusinessCreatePayload,
+    reanalyze = true
+  ): Promise<BackendBusiness> {
+    const res = await fetch(
+      `${API_BASE}/api/businesses/${encodeURIComponent(businessId)}?reanalyze=${reanalyze ? 'true' : 'false'}`,
+      {
+        method: 'PUT',
+        headers: buildHeaders(token, true),
+        body: JSON.stringify(payload),
+      }
+    );
+    if (!res.ok) {
+      throw await parseErrorResponse(res, 'Failed to update business.');
+    }
+    return res.json();
+  },
+
   async getBusiness(token: string | null, businessId: string): Promise<BackendBusiness> {
     const res = await fetch(`${API_BASE}/api/businesses/${encodeURIComponent(businessId)}`, {
       headers: buildHeaders(token, false),

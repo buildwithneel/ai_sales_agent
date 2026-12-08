@@ -91,7 +91,7 @@ export const Step2ProductsServices: React.FC<Step2ProductsServicesProps> = ({
         {offerings.map((offering, idx) => (
           <div
             key={offering.id}
-            className="p-5 bg-surface-1/70 border border-border-default rounded-xl space-y-4 relative group"
+            className="p-5 bg-surface-1 border border-border-default rounded-xl space-y-4 relative group"
           >
             {/* Card Top Indicator & Remove */}
             <div className="flex items-center justify-between gap-3 border-b border-border-subtle pb-3">

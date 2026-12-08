@@ -128,12 +128,16 @@ export const WorkspaceSwitcher: React.FC<WorkspaceSwitcherProps> = ({ isCollapse
                 <button
                   onClick={() => {
                     setIsOpen(false);
-                    navigate('/settings/business');
+                    navigate(
+                      activeBusiness
+                        ? `/business/onboarding?edit=${encodeURIComponent(activeBusiness.id)}`
+                        : '/business/onboarding'
+                    );
                   }}
                   className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-md text-xs text-foreground-secondary hover:text-foreground hover:bg-surface-hover transition-colors text-left"
                 >
                   <Settings className="w-3.5 h-3.5 text-foreground-tertiary" />
-                  <span>Workspace Settings</span>
+                  <span>{t.businessRegistration?.editBusiness || 'Edit Business'}</span>
                 </button>
               </div>
             </motion.div>

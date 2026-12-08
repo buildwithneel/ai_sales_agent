@@ -79,7 +79,7 @@ export const Login: React.FC = () => {
             <h3 className="text-lg font-semibold text-foreground">
               {t.auth?.signInTitle || 'Sign In to Workspace'}
             </h3>
-            <p className="text-xs text-foreground-tertiary">
+            <p className="text-xs text-foreground-secondary">
               {t.auth?.signInSubtitle || 'Enter your credentials to access the sales platform.'}
             </p>
           </div>
@@ -87,10 +87,10 @@ export const Login: React.FC = () => {
           {/* Error / Lockout Banner */}
           {error && (
             <div
-              className={`flex items-start gap-3 px-4 py-3 rounded-lg border text-sm ${
+              className={`flex items-start gap-3 px-4 py-3 rounded-lg border text-sm font-medium ${
                 isLockedOut
-                  ? 'bg-amber-500/10 border-amber-500/30 text-amber-400'
-                  : 'bg-red-500/10 border-red-500/30 text-red-400'
+                  ? 'bg-amber-50 dark:bg-amber-500/10 border-amber-300 dark:border-amber-500/30 text-amber-800 dark:text-amber-300'
+                  : 'bg-red-50 dark:bg-red-500/10 border-red-300 dark:border-red-500/30 text-red-700 dark:text-red-300'
               }`}
               role="alert"
               aria-live="assertive"

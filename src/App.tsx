@@ -148,9 +148,7 @@ function AppContent() {
                 />
                 <Route
                   path="/settings/business"
-                  element={
-                    <RoutePlaceholder title="Business Workspace Settings" description="Company domain, seat allocations, and API keys." badge="Settings" />
-                  }
+                  element={<BusinessOnboarding defaultToActiveEdit />}
                 />
                 <Route
                   path="/settings/team"

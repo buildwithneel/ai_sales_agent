@@ -164,7 +164,7 @@ export const Step6Documents: React.FC<Step6DocumentsProps> = ({
       </div>
 
       {/* Optional Pasted Text About the Business */}
-      <div className="p-4 bg-surface-1/60 border border-border-default rounded-xl space-y-2">
+      <div className="p-4 bg-surface-1 border border-border-default rounded-xl space-y-2">
         <Textarea
           label={t.businessRegistration?.additionalNotesLabel || 'Optional Business Notes & Case Studies'}
           rows={4}
@@ -190,8 +190,8 @@ export const Step6Documents: React.FC<Step6DocumentsProps> = ({
         onClick={() => fileInputRef.current?.click()}
         className={`p-8 border-2 border-dashed rounded-xl transition-all text-center cursor-pointer flex flex-col items-center justify-center gap-3 ${
           isDragging
-            ? 'border-primary bg-primary-muted/20 scale-[0.99]'
-            : 'border-border-default hover:border-primary/60 bg-surface-1/40 hover:bg-surface-1/70'
+            ? 'border-primary bg-primary-muted/40 scale-[0.99]'
+            : 'border-border-default hover:border-primary bg-surface-1 hover:bg-surface-2'
         }`}
       >
         <div className="p-3 rounded-full bg-surface-elevated text-primary border border-border-subtle shadow-xs">
@@ -289,7 +289,7 @@ export const Step6Documents: React.FC<Step6DocumentsProps> = ({
           </div>
         </div>
       ) : (
-        <div className="p-4 rounded-xl bg-surface-1/40 border border-border-subtle text-caption text-foreground-tertiary flex items-center gap-2.5">
+        <div className="p-4 rounded-xl bg-surface-1 border border-border-default text-caption text-foreground-secondary flex items-center gap-2.5">
           <Paperclip className="w-4 h-4 text-foreground-tertiary shrink-0" />
           <span>
             No documents uploaded yet. You can proceed without collateral; your agent will rely on Steps 1–5 and can be enriched with additional files later in Workspace Settings.

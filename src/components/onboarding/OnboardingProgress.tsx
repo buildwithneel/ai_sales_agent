@@ -30,7 +30,7 @@ export const OnboardingProgress: React.FC<OnboardingProgressProps> = ({
           <span className="font-semibold text-foreground truncate">{currentStepMeta.name}</span>
         </div>
 
-        <div className="flex items-center gap-2 font-mono text-[11px] text-foreground-tertiary">
+        <div className="flex items-center gap-2 font-mono text-[11px] text-foreground-secondary font-medium">
           <span>{progressPercent}% Calibrated</span>
         </div>
       </div>
@@ -57,7 +57,7 @@ export const OnboardingProgress: React.FC<OnboardingProgressProps> = ({
               disabled={!isClickable}
               onClick={() => onSelectStep(step.id)}
               className={`group flex flex-col items-center gap-1.5 p-1 rounded transition-colors text-center focus:outline-none focus-visible:ring-1 focus-visible:ring-primary ${
-                isClickable ? 'cursor-pointer' : 'cursor-not-allowed opacity-40'
+                isClickable ? 'cursor-pointer' : 'cursor-not-allowed opacity-60'
               }`}
               title={`${step.name}${isCompleted ? ' (Completed)' : isCurrent ? ' (Current)' : ''}`}
             >
@@ -66,8 +66,8 @@ export const OnboardingProgress: React.FC<OnboardingProgressProps> = ({
                   isCurrent
                     ? 'bg-primary text-primary-foreground ring-2 ring-primary/40 shadow-xs'
                     : isCompleted
-                    ? 'bg-signal-qualified text-background'
-                    : 'bg-surface-elevated text-foreground-tertiary border border-border-subtle group-hover:border-border-default'
+                    ? 'bg-signal-qualified text-white'
+                    : 'bg-surface-elevated text-foreground-secondary border border-border-default group-hover:border-border-strong'
                 }`}
               >
                 {isCompleted ? <Check className="w-3 h-3" /> : step.id}
@@ -79,7 +79,7 @@ export const OnboardingProgress: React.FC<OnboardingProgressProps> = ({
                     ? 'text-foreground font-semibold'
                     : isCompleted
                     ? 'text-foreground-secondary'
-                    : 'text-foreground-tertiary'
+                    : 'text-foreground-secondary'
                 }`}
               >
                 {step.shortLabel}
