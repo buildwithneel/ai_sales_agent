@@ -108,7 +108,10 @@ class GroqProvider(BaseAIProvider):
 
         try:
             from groq import Groq
-            client = Groq(api_key=key, timeout=self.timeout)
+            groq_sdk_base_url = self.base_url.rstrip("/")
+            if groq_sdk_base_url.endswith("/openai/v1"):
+                groq_sdk_base_url = groq_sdk_base_url[: -len("/openai/v1")]
+            client = Groq(api_key=key, base_url=groq_sdk_base_url, timeout=self.timeout)
             self._clients[key] = client
             return client
         except ImportError:

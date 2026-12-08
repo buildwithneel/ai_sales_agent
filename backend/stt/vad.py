@@ -4,7 +4,6 @@ Uses Silero VAD for robust speech endpoint detection.
 """
 
 import numpy as np
-import torch
 import time
 import sys
 import os
@@ -30,6 +29,8 @@ class VADEngine:
         """Load Silero VAD model."""
         if self._loaded:
             return
+        import torch
+
         print("[VAD] Loading Silero VAD model...")
         self.model, self.utils = torch.hub.load(
             repo_or_dir="snakers4/silero-vad",
@@ -63,6 +64,7 @@ class VADEngine:
         """
         if not self._loaded:
             self.load()
+        import torch
 
         # Ensure float32
         if audio_chunk.dtype != np.float32:

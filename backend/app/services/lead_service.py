@@ -274,8 +274,6 @@ class LeadService:
         if not business:
             business = db.scalars(select(Business).where(Business.owner_id == owner_id)).first()
         if not business:
-            business = db.scalars(select(Business)).first()
-        if not business:
             raise ValueError(f"Business with ID '{business_id}' does not exist or access denied.")
         business_id = business.id
 

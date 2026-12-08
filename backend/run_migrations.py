@@ -25,6 +25,17 @@ MIGRATION_COLUMNS = [
     ("campaigns", "repeat_enabled", "VARCHAR(10) DEFAULT 'false' NOT NULL", "VARCHAR(10) DEFAULT 'false' NOT NULL"),
     ("campaigns", "repeat_schedule", "VARCHAR(50)", "VARCHAR(50)"),
     ("leads", "preferred_language", "VARCHAR(10) DEFAULT 'en' NOT NULL", "VARCHAR(10) DEFAULT 'en' NOT NULL"),
+    ("businesses", "company_size", "VARCHAR(50)", "VARCHAR(50)"),
+    ("businesses", "operating_regions", "TEXT", "JSONB"),
+    ("businesses", "products_services", "TEXT", "JSONB"),
+    ("businesses", "pricing_model", "VARCHAR(100)", "VARCHAR(100)"),
+    ("businesses", "ideal_customer", "TEXT", "JSONB"),
+    ("businesses", "sales_preferences", "TEXT", "JSONB"),
+    ("businesses", "additional_context", "TEXT", "TEXT"),
+    ("businesses", "analysis_status", "VARCHAR(32) DEFAULT 'pending' NOT NULL", "VARCHAR(32) DEFAULT 'pending' NOT NULL"),
+    ("businesses", "analysis_result", "TEXT", "JSONB"),
+    ("businesses", "analysis_error", "TEXT", "TEXT"),
+    ("businesses", "analyzed_at", "TIMESTAMP", "TIMESTAMPTZ"),
 ]
 
 MIGRATION_INDEXES = [
@@ -32,6 +43,7 @@ MIGRATION_INDEXES = [
     ("idx_campaigns_timezone", "campaigns", "timezone"),
     ("idx_campaigns_repeat_enabled", "campaigns", "repeat_enabled"),
     ("idx_leads_preferred_language", "leads", "preferred_language"),
+    ("idx_businesses_analysis_status", "businesses", "analysis_status"),
 ]
 
 

@@ -1,28 +1,22 @@
 import React, { useState, useEffect } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import {
   ArrowLeft,
   ArrowRight,
   Sparkles,
   Zap,
-  Target,
   ShieldCheck,
-  CheckCircle2,
-  HelpCircle,
-  FileCheck,
   RotateCcw,
-  Layers,
 } from 'lucide-react';
+import { toast } from 'sonner';
 import {
   OnboardingFormData,
   OnboardingStepId,
-  GeneratedBusinessProfile,
+  VoiceLanguage,
 } from '../types/onboarding';
 import {
   initialOnboardingData,
   sampleB2BProfileData,
-  generateMockAIProfile,
-  ONBOARDING_STEPS,
 } from '../data/mockOnboarding';
 import { OnboardingProgress } from '../components/onboarding/OnboardingProgress';
 import { Step1BusinessBasics } from '../components/onboarding/Step1BusinessBasics';
@@ -31,12 +25,15 @@ import { Step3IdealCustomer } from '../components/onboarding/Step3IdealCustomer'
 import { Step4TargetMarket } from '../components/onboarding/Step4TargetMarket';
 import { Step5SalesPreferences } from '../components/onboarding/Step5SalesPreferences';
 import { Step6Documents } from '../components/onboarding/Step6Documents';
-import { Step7AIUnderstanding } from '../components/onboarding/Step7AIUnderstanding';
-import { Step8IntelligenceProfile } from '../components/onboarding/Step8IntelligenceProfile';
 import { Step9Review } from '../components/onboarding/Step9Review';
 import { Button } from '../components/ui/Button';
+import { useAuth } from '../context/AuthContext';
+import { useBusiness } from '../context/BusinessContext';
+import { useI18n } from '../i18n/i18nContext';
+import { ApiRequestError } from '../services/businessService';
+import { BusinessCreatePayload } from '../types/business';
 
-const STORAGE_KEY = 'vidur_onboarding_draft_v1';
+const STORAGE_KEY_BASE = 'vidur_onboarding_draft_v1';
 
 export interface ComplianceCheckResult {
   status: 'auto-approved' | 'needs-review' | 'rejected';
@@ -91,51 +88,76 @@ export function complianceCheck(productName: string, description: string): Compl
   };
 }
 
+function mapVoiceLangToName(code: VoiceLanguage): string {
+  if (code.startsWith('hi')) return 'Hindi';
+  if (code.startsWith('gu')) return 'Gujarati';
+  if (code.startsWith('mr')) return 'Marathi';
+  return 'English';
+}
+
 export const BusinessOnboarding: React.FC = () => {
   const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
+  const { user } = useAuth();
+  const { registerBusiness } = useBusiness();
+  const { t } = useI18n();
 
-  // Master Centralized State
+  const storageKey = user?.user_id ? `${STORAGE_KEY_BASE}_${user.user_id}` : STORAGE_KEY_BASE;
+  const initialCompanyName = searchParams.get('company')?.trim() || '';
+
   const [formData, setFormData] = useState<OnboardingFormData>(() => {
     try {
-      const saved = localStorage.getItem(STORAGE_KEY);
-      if (saved) return JSON.parse(saved);
+      const saved = localStorage.getItem(storageKey);
+      if (saved) {
+        const parsed = JSON.parse(saved) as OnboardingFormData;
+        if (initialCompanyName && !parsed.business?.name) {
+          return {
+            ...parsed,
+            business: { ...parsed.business, name: initialCompanyName },
+          };
+        }
+        return parsed;
+      }
     } catch {
       // Fallback on corrupt storage
     }
-    return initialOnboardingData;
+    return initialCompanyName
+      ? {
+          ...initialOnboardingData,
+          business: { ...initialOnboardingData.business, name: initialCompanyName },
+        }
+      : initialOnboardingData;
   });
 
   const [currentStep, setCurrentStep] = useState<OnboardingStepId>(1);
   const [maxStepReached, setMaxStepReached] = useState<OnboardingStepId>(1);
   const [errors, setErrors] = useState<Record<string, string>>({});
+  const [submitError, setSubmitError] = useState<string | null>(null);
   const [mobilePreviewOpen, setMobilePreviewOpen] = useState(false);
   const [isLaunching, setIsLaunching] = useState(false);
 
-  // Auto-scroll to top when advancing steps
   useEffect(() => {
     window.scrollTo({ top: 0, behavior: 'smooth' });
   }, [currentStep]);
 
-  // Auto-persist draft to localStorage
   useEffect(() => {
     try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(formData));
+      localStorage.setItem(storageKey, JSON.stringify(formData));
     } catch {
       // ignore storage quota errors
     }
-  }, [formData]);
+  }, [formData, storageKey]);
 
-  // Update max reached step
   useEffect(() => {
     if (currentStep > maxStepReached) {
       setMaxStepReached(currentStep);
     }
   }, [currentStep, maxStepReached]);
 
-  // One-click demo template filler
   const handleLoadSample = () => {
     setFormData(sampleB2BProfileData);
     setErrors({});
+    setSubmitError(null);
   };
 
   const handleResetForm = () => {
@@ -143,10 +165,10 @@ export const BusinessOnboarding: React.FC = () => {
     setCurrentStep(1);
     setMaxStepReached(1);
     setErrors({});
-    localStorage.removeItem(STORAGE_KEY);
+    setSubmitError(null);
+    localStorage.removeItem(storageKey);
   };
 
-  // Step Validation logic
   const validateCurrentStep = (): boolean => {
     const errs: Record<string, string> = {};
 
@@ -154,11 +176,25 @@ export const BusinessOnboarding: React.FC = () => {
       if (!formData.business.name.trim()) errs.name = 'Business name is required.';
       if (!formData.business.website.trim()) {
         errs.website = 'Website URL is required.';
-      } else if (!formData.business.website.startsWith('http')) {
+      } else if (!/^https?:\/\/.+/i.test(formData.business.website.trim())) {
         errs.website = 'Enter a valid URL starting with http:// or https://';
       }
       if (!formData.business.industry.trim()) errs.industry = 'Please select your industry.';
       if (!formData.business.location.trim()) errs.location = 'Headquarters location is required.';
+      if (
+        formData.business.contactEmail &&
+        formData.business.contactEmail.trim() &&
+        !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(formData.business.contactEmail.trim())
+      ) {
+        errs.contactEmail = 'Enter a valid contact email address.';
+      }
+      if (
+        formData.business.contactPhone &&
+        formData.business.contactPhone.trim() &&
+        !/^[+\d\s().-]{7,25}$/.test(formData.business.contactPhone.trim())
+      ) {
+        errs.contactPhone = 'Enter a valid contact phone number.';
+      }
       if (formData.business.operatingRegions.length === 0) {
         errs.operatingRegions = 'Select at least one operating region.';
       }
@@ -203,17 +239,16 @@ export const BusinessOnboarding: React.FC = () => {
   };
 
   const handleNext = () => {
+    setSubmitError(null);
     if (!validateCurrentStep()) return;
 
-    if (currentStep === 6) {
-      // Transitioning from documents to AI understanding
-      setCurrentStep(7);
-    } else if (currentStep < 9) {
+    if (currentStep < 7) {
       setCurrentStep((prev) => (prev + 1) as OnboardingStepId);
     }
   };
 
   const handleBack = () => {
+    setSubmitError(null);
     if (currentStep > 1) {
       setCurrentStep((prev) => (prev - 1) as OnboardingStepId);
     }
@@ -225,26 +260,111 @@ export const BusinessOnboarding: React.FC = () => {
     }
   };
 
-  // Completion of Step 7 AI Understanding
-  const handleAISynthesisComplete = () => {
-    const generated = generateMockAIProfile(formData);
-    setFormData((prev) => ({ ...prev, aiProfile: generated }));
-    setCurrentStep(8);
+  const buildPayload = (): BusinessCreatePayload => {
+    const selectedLangCodes: VoiceLanguage[] = [
+      formData.salesPreferences.primaryLanguage,
+      ...formData.salesPreferences.supportedLanguages,
+    ];
+    const languageNames = Array.from(new Set(selectedLangCodes.map(mapVoiceLangToName)));
+
+    const docSummary =
+      formData.documents.length > 0
+        ? `\n\nAttached Collateral: ${formData.documents.map((d) => d.name).join(', ')}`
+        : '';
+    const notesCombined = `${(formData.additionalContext || '').trim()}${docSummary}`.trim();
+
+    return {
+      name: formData.business.name.trim(),
+      industry: formData.business.industry.trim() || null,
+      description: formData.business.description.trim() || null,
+      website: formData.business.website.trim() || null,
+      location: formData.business.location.trim() || null,
+      contact_email: formData.business.contactEmail?.trim() || null,
+      contact_phone: formData.business.contactPhone?.trim() || null,
+      company_size: formData.business.companySize || null,
+      operating_regions: formData.business.operatingRegions,
+      products_services: formData.offerings.map((off) => ({
+        id: off.id,
+        name: off.name.trim(),
+        type: off.type,
+        description: off.description.trim() || null,
+        customer_problem: off.customerProblem.trim() || null,
+        usp: off.usp.trim() || null,
+        pricing_model: off.pricingModel,
+        price_range: off.priceRange?.trim() || null,
+      })),
+      pricing_model: formData.offerings[0]?.pricingModel || null,
+      ideal_customer: {
+        company_sizes: formData.idealCustomer.companySizes,
+        industries: formData.targetMarket.industries.length
+          ? formData.targetMarket.industries
+          : formData.idealCustomer.industries,
+        buyer_personas: formData.idealCustomer.roles,
+        target_regions: formData.targetMarket.regions.length
+          ? formData.targetMarket.regions
+          : formData.idealCustomer.locations,
+        locations: formData.idealCustomer.locations,
+        pain_points: formData.idealCustomer.painPoints,
+        buying_triggers: formData.idealCustomer.buyingTriggers,
+      },
+      sales_preferences: {
+        tone: formData.salesPreferences.agentDemeanor,
+        languages: languageNames,
+        primary_language: formData.salesPreferences.primaryLanguage,
+        calling_preference: formData.salesPreferences.callingPreference,
+        follow_up_preference: formData.salesPreferences.followUpPreference,
+        business_hours_start: formData.salesPreferences.businessHoursStart,
+        business_hours_end: formData.salesPreferences.businessHoursEnd,
+        timezone: formData.salesPreferences.timezone,
+      },
+      additional_context: notesCombined || null,
+    };
   };
 
-  // Step 9 Confirmation
-  const handleConfirmAndLaunch = () => {
+  const handleConfirmAndLaunch = async () => {
+    if (isLaunching) return;
+    setSubmitError(null);
     setIsLaunching(true);
-    setTimeout(() => {
+
+    try {
+      const payload = buildPayload();
+      await registerBusiness(payload);
+      try {
+        localStorage.removeItem(storageKey);
+      } catch {
+        // ignore
+      }
+      toast.success(
+        `${payload.name} registered! AI business analysis is running in the background.`
+      );
+      navigate('/dashboard', { replace: true });
+    } catch (err: unknown) {
+      const apiErr = err as ApiRequestError;
+      if (apiErr?.status === 409) {
+        const msg =
+          apiErr.message ||
+          t.businessRegistration?.duplicateNameError ||
+          'You already have a business with this name. Choose a different name.';
+        setSubmitError(msg);
+        setErrors((prev) => ({ ...prev, name: msg }));
+        toast.error(msg);
+      } else {
+        const msg =
+          apiErr?.message ||
+          t.businessRegistration?.saveErrorFallback ||
+          'Could not register business. Your entered details have been preserved.';
+        setSubmitError(msg);
+        toast.error(msg);
+      }
+    } finally {
       setIsLaunching(false);
-      navigate('/dashboard');
-    }, 900);
+    }
   };
 
-  // Derived preview calculations for right sidebar
   const currentOffering = formData.offerings[0];
   const primaryRole = formData.idealCustomer.roles[0] || 'Operations Leader';
-  const primaryTrigger = formData.idealCustomer.buyingTriggers[0] || 'Facility expansion or leadership change';
+  const primaryTrigger =
+    formData.idealCustomer.buyingTriggers[0] || 'Facility expansion or leadership change';
 
   return (
     <div className="max-w-7xl mx-auto space-y-6 pb-12 select-none">
@@ -253,13 +373,15 @@ export const BusinessOnboarding: React.FC = () => {
         <div className="space-y-0.5">
           <div className="flex items-center gap-2">
             <span className="font-mono text-primary font-bold text-xs uppercase tracking-wider">
-              VIDUR AUTONOMOUS SALES PLATFORM
+              {t.businessRegistration?.eyebrow || 'VIDUR AUTONOMOUS SALES PLATFORM'}
             </span>
             <span>·</span>
-            <span className="text-xs text-foreground-tertiary">Agent Setup Wizard</span>
+            <span className="text-xs text-foreground-tertiary">
+              {t.businessRegistration?.wizardSubtitle || 'Business Registration & AI Calibration'}
+            </span>
           </div>
           <h1 className="text-h2 font-bold text-foreground tracking-tight">
-            Configure Your Autonomous Sales Agent
+            {t.businessRegistration?.title || 'Register Your Business'}
           </h1>
         </div>
 
@@ -269,16 +391,16 @@ export const BusinessOnboarding: React.FC = () => {
             type="button"
             onClick={handleLoadSample}
             className="text-xs px-2.5 py-1 rounded-md bg-surface-1 text-foreground-secondary hover:text-foreground border border-border-subtle hover:border-border-default transition-colors flex items-center gap-1.5"
-            title="Load sample B2B robotics company profile"
+            title={t.businessRegistration?.loadSample || 'Load Sample Profile'}
           >
             <Sparkles className="w-3.5 h-3.5 text-signal-high" />
-            <span>Load Sample Profile</span>
+            <span>{t.businessRegistration?.loadSample || 'Load Sample Profile'}</span>
           </button>
           <button
             type="button"
             onClick={handleResetForm}
             className="text-xs p-1.5 rounded-md text-foreground-tertiary hover:text-signal-urgent hover:bg-surface-elevated transition-colors"
-            title="Reset form"
+            title={t.businessRegistration?.resetForm || 'Reset form'}
           >
             <RotateCcw className="w-3.5 h-3.5" />
           </button>
@@ -297,9 +419,7 @@ export const BusinessOnboarding: React.FC = () => {
         {/* Left Column: Form Workbench (Step Viewport) */}
         <div
           className={`${
-            currentStep === 7 || currentStep === 8 || currentStep === 9
-              ? 'lg:col-span-12'
-              : 'lg:col-span-8'
+            currentStep === 7 ? 'lg:col-span-12' : 'lg:col-span-8'
           } p-6 bg-surface-0 border border-border-default rounded-xl shadow-xs space-y-6`}
         >
           {/* Mobile Collapsible Live Calibration Bar (< 1024px) */}
@@ -337,9 +457,10 @@ export const BusinessOnboarding: React.FC = () => {
           {currentStep === 1 && (
             <Step1BusinessBasics
               data={formData.business}
-              onChange={(up) =>
-                setFormData((prev) => ({ ...prev, business: { ...prev.business, ...up } }))
-              }
+              onChange={(up) => {
+                setSubmitError(null);
+                setFormData((prev) => ({ ...prev, business: { ...prev.business, ...up } }));
+              }}
               errors={errors}
             />
           )}
@@ -395,32 +516,21 @@ export const BusinessOnboarding: React.FC = () => {
             <Step6Documents
               documents={formData.documents}
               onChange={(documents) => setFormData((prev) => ({ ...prev, documents }))}
+              additionalContext={formData.additionalContext || ''}
+              onAdditionalContextChange={(additionalContext) =>
+                setFormData((prev) => ({ ...prev, additionalContext }))
+              }
               errors={errors}
             />
           )}
 
           {currentStep === 7 && (
-            <Step7AIUnderstanding
-              businessName={formData.business.name}
-              onComplete={handleAISynthesisComplete}
-            />
-          )}
-
-          {currentStep === 8 && (
-            <Step8IntelligenceProfile
-              profile={formData.aiProfile || generateMockAIProfile(formData)}
-              companyName={formData.business.name || 'Your Company'}
-              onProceedToReview={() => setCurrentStep(9)}
-              onRecalibrate={() => setCurrentStep(7)}
-            />
-          )}
-
-          {currentStep === 9 && (
             <Step9Review
               formData={formData}
               onEditStep={handleJumpToStep}
               onConfirmAndLaunch={handleConfirmAndLaunch}
               isLaunching={isLaunching}
+              submitError={submitError}
             />
           )}
 
@@ -434,12 +544,12 @@ export const BusinessOnboarding: React.FC = () => {
                 onClick={handleBack}
                 leftIcon={<ArrowLeft className="w-4 h-4" />}
               >
-                Back
+                {t.businessRegistration?.back || 'Back'}
               </Button>
 
               <div className="flex items-center gap-3">
                 <span className="text-[11px] font-mono text-foreground-tertiary hidden sm:inline-block">
-                  All changes auto-saved
+                  {t.businessRegistration?.autoSavedHint || 'Draft saved locally so your input is preserved'}
                 </span>
 
                 <Button
@@ -448,7 +558,9 @@ export const BusinessOnboarding: React.FC = () => {
                   onClick={handleNext}
                   rightIcon={<ArrowRight className="w-4 h-4" />}
                 >
-                  {currentStep === 6 ? 'Start AI Calibration' : 'Save & Continue'}
+                  {currentStep === 6
+                    ? t.businessRegistration?.reviewStepCta || 'Review & Register'
+                    : t.businessRegistration?.saveContinue || 'Save & Continue'}
                 </Button>
               </div>
             </div>
@@ -469,7 +581,6 @@ export const BusinessOnboarding: React.FC = () => {
                 </span>
               </div>
 
-              {/* Dynamic Simulated Opening Hook */}
               <div className="space-y-1.5 p-3 rounded-lg bg-surface-1 border border-border-subtle text-xs">
                 <div className="text-[10px] font-mono uppercase text-foreground-tertiary flex items-center gap-1">
                   <Zap className="w-3 h-3 text-signal-high" />
@@ -482,7 +593,6 @@ export const BusinessOnboarding: React.FC = () => {
                 </p>
               </div>
 
-              {/* ICP Matching Target Spec */}
               <div className="space-y-2 text-xs">
                 <div className="text-[10px] font-mono uppercase text-foreground-tertiary">
                   Target Account Archetype
@@ -515,11 +625,10 @@ export const BusinessOnboarding: React.FC = () => {
                 </div>
               </div>
 
-              {/* Ready State */}
               <div className="p-3 bg-surface-1/60 rounded-lg border border-border-subtle flex items-center gap-2.5 text-xs text-foreground-secondary">
                 <ShieldCheck className="w-4 h-4 text-signal-qualified shrink-0" />
                 <span>
-                  Telemetry ready. Complete step 6 to initiate autonomous profile compilation.
+                  Complete steps 1–6 to register your business and start background AI analysis.
                 </span>
               </div>
             </div>

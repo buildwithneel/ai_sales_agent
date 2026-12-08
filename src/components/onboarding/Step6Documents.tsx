@@ -11,18 +11,25 @@ import {
   Paperclip,
 } from 'lucide-react';
 import { KnowledgeDocument } from '../../types/onboarding';
+import { Textarea } from '../ui/Textarea';
+import { useI18n } from '../../i18n/i18nContext';
 
 export interface Step6DocumentsProps {
   documents: KnowledgeDocument[];
   onChange: (docs: KnowledgeDocument[]) => void;
+  additionalContext?: string;
+  onAdditionalContextChange?: (value: string) => void;
   errors: Record<string, string>;
 }
 
 export const Step6Documents: React.FC<Step6DocumentsProps> = ({
   documents,
   onChange,
+  additionalContext = '',
+  onAdditionalContextChange,
   errors,
 }) => {
+  const { t } = useI18n();
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [isDragging, setIsDragging] = useState(false);
 
@@ -110,14 +117,15 @@ export const Step6Documents: React.FC<Step6DocumentsProps> = ({
         <div className="space-y-1">
           <div className="flex items-center gap-2">
             <h3 className="text-h3 font-bold text-foreground tracking-tight">
-              Knowledge Base & Sales Collateral
+              {t.businessRegistration?.step6Title || 'Business Notes & Sales Collateral'}
             </h3>
             <span className="px-2 py-0.5 rounded text-[10px] font-mono font-semibold bg-surface-elevated text-foreground-tertiary border border-border-subtle">
               Optional
             </span>
           </div>
           <p className="text-body text-foreground-secondary leading-relaxed">
-            Upload product brochures, pricing sheets, case studies, or objection handbooks to ground your AI agent.
+            {t.businessRegistration?.step6Subtitle ||
+              'Paste case studies or product notes, or attach collateral to enrich your AI business analysis.'}
           </p>
         </div>
 
@@ -153,6 +161,25 @@ export const Step6Documents: React.FC<Step6DocumentsProps> = ({
             + Attach Sample Collateral
           </button>
         )}
+      </div>
+
+      {/* Optional Pasted Text About the Business */}
+      <div className="p-4 bg-surface-1/60 border border-border-default rounded-xl space-y-2">
+        <Textarea
+          label={t.businessRegistration?.additionalNotesLabel || 'Optional Business Notes & Case Studies'}
+          rows={4}
+          placeholder={
+            t.businessRegistration?.additionalNotesPlaceholder ||
+            'Paste case studies, product notes, customer proof points, or pricing details to enrich AI business analysis...'
+          }
+          value={additionalContext}
+          onChange={(e) => onAdditionalContextChange?.(e.target.value)}
+          error={errors.additionalContext}
+          helperText={
+            t.businessRegistration?.additionalNotesHelper ||
+            'Optional freeform text used strictly as business context for AI analysis.'
+          }
+        />
       </div>
 
       {/* Accessible Drag-and-Drop Area */}
