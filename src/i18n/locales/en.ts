@@ -364,6 +364,14 @@ export const en = {
     pricingLabel: 'Pricing Model',
     targetRegionsLabel: 'Target Regions',
     emptyLeadsNotice: 'No leads or calls recorded for this business yet. Discover leads or launch an outreach campaign to see live pipeline metrics.',
+    editBusiness: 'Edit Business',
+    editPageTitle: 'Edit Your Business',
+    editWizardSubtitle: 'Update Business Details & Re-calibrate AI',
+    editReviewTitle: 'Review & Save Business Changes',
+    editReviewSubtitle: 'Verify your updated business details below. Saving updates your workspace and refreshes AI analysis in the background.',
+    saveChangesButton: 'Save Changes & Re-analyze',
+    savingChangesButton: 'Saving Changes...',
+    updatedSuccessToast: 'Business updated! AI analysis is refreshing in the background.',
   },
 
   analytics: {

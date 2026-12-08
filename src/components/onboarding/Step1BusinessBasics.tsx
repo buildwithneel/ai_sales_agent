@@ -131,7 +131,7 @@ export const Step1BusinessBasics: React.FC<Step1BusinessBasicsProps> = ({
 
           <div className="space-y-1">
             <div className="flex items-center justify-between">
-              <span className="text-[10px] font-mono font-semibold text-foreground-tertiary bg-surface-elevated px-1.5 py-0.2 rounded border border-border-subtle">
+              <span className="text-[10px] font-mono font-semibold text-foreground-secondary bg-surface-muted px-1.5 py-0.2 rounded border border-border-subtle">
                 Timezone Baseline
               </span>
             </div>
@@ -203,7 +203,7 @@ export const Step1BusinessBasics: React.FC<Step1BusinessBasicsProps> = ({
             <label className="block text-caption font-medium text-foreground-secondary">
               Active Operating Regions <span className="text-signal-urgent">*</span>
             </label>
-            <span className="text-[11px] text-foreground-tertiary">Select all that apply</span>
+            <span className="text-[11px] text-foreground-secondary">Select all that apply</span>
           </div>
           <div className="flex flex-wrap gap-2">
             {AVAILABLE_REGIONS.map((region) => {
