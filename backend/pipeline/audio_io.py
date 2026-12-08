@@ -9,13 +9,22 @@ Key design decisions for low-latency:
     writes them to a single sd.OutputStream — zero gap between chunks.
 """
 
+import logging
 import numpy as np
-import sounddevice as sd
 import threading
 import queue
 import time
 import sys
 import os
+
+try:
+    import sounddevice as sd  # type: ignore[import-untyped]
+    _SOUNDDEVICE_IMPORT_ERROR = None
+except Exception as _sd_exc:
+    sd = None
+    _SOUNDDEVICE_IMPORT_ERROR = _sd_exc
+
+logger = logging.getLogger("sales_platform.audio_io")
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import config
@@ -23,6 +32,14 @@ import config
 
 class AudioIO:
     """Manages microphone input and speaker output."""
+
+    @staticmethod
+    def _require_sounddevice():
+        if sd is None:
+            raise RuntimeError(
+                f"Audio device backend (PortAudio/sounddevice) is unavailable in this environment: {_SOUNDDEVICE_IMPORT_ERROR}"
+            )
+        return sd
 
     def __init__(self):
         self._input_queue = queue.Queue()
@@ -32,10 +49,11 @@ class AudioIO:
 
     def list_devices(self):
         """List available audio devices."""
+        audio_sd = self._require_sounddevice()
         print("\n[Audio] Available devices:")
-        print(sd.query_devices())
-        print(f"\n[Audio] Default input:  {sd.query_devices(kind='input')['name']}")
-        print(f"[Audio] Default output: {sd.query_devices(kind='output')['name']}")
+        print(audio_sd.query_devices())
+        print(f"\n[Audio] Default input:  {audio_sd.query_devices(kind='input')['name']}")
+        print(f"[Audio] Default output: {audio_sd.query_devices(kind='output')['name']}")
 
     # ─── Microphone ──────────────────────────────────────────────────
 
@@ -43,6 +61,7 @@ class AudioIO:
         """Create the input stream if it doesn't exist yet."""
         if self._input_stream is not None:
             return
+        audio_sd = self._require_sounddevice()
 
         chunk_samples = int(config.SAMPLE_RATE * config.CHUNK_DURATION_S)
 
@@ -51,7 +70,7 @@ class AudioIO:
                 print(f"[Audio] Input status: {status}")
             self._input_queue.put(indata.copy().flatten())
 
-        self._input_stream = sd.InputStream(
+        self._input_stream = audio_sd.InputStream(
             samplerate=config.SAMPLE_RATE,
             channels=config.CHANNELS,
             dtype="float32",
@@ -147,11 +166,12 @@ class AudioIO:
         if max_val > 1.0:
             audio = audio / max_val
 
+        audio_sd = self._require_sounddevice()
         if blocking:
-            sd.play(audio, sr)
-            sd.wait()
+            audio_sd.play(audio, sr)
+            audio_sd.wait()
         else:
-            sd.play(audio, sr)
+            audio_sd.play(audio, sr)
 
     def play_audio_gapless(self, chunk_queue, sample_rate: int = None, done_sentinel=None):
         """
@@ -164,9 +184,10 @@ class AudioIO:
             sample_rate: playback sample rate
             done_sentinel: object signalling end of stream
         """
+        audio_sd = self._require_sounddevice()
         sr = sample_rate or config.TTS_SAMPLE_RATE
 
-        with sd.OutputStream(samplerate=sr, channels=1, dtype="float32") as stream:
+        with audio_sd.OutputStream(samplerate=sr, channels=1, dtype="float32") as stream:
             while True:
                 try:
                     chunk = chunk_queue.get(timeout=5.0)
@@ -191,21 +212,24 @@ class AudioIO:
 
     def stop_playback(self):
         """Stop current audio playback (for barge-in)."""
+        if sd is None:
+            return
         sd.stop()
 
     # ─── Utilities ───────────────────────────────────────────────────
 
     def record_seconds(self, seconds: float) -> np.ndarray:
         """Record a fixed number of seconds from microphone."""
+        audio_sd = self._require_sounddevice()
         print(f"[Audio] Recording {seconds}s...")
         samples = int(config.SAMPLE_RATE * seconds)
-        audio = sd.rec(
+        audio = audio_sd.rec(
             samples,
             samplerate=config.SAMPLE_RATE,
             channels=config.CHANNELS,
             dtype="float32",
         )
-        sd.wait()
+        audio_sd.wait()
         print("[Audio] Recording done")
         return audio.flatten()
 
