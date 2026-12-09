@@ -1,5 +1,6 @@
 import React, { createContext, useContext, useState, useEffect, useCallback, useMemo } from 'react';
 import { setServiceToken } from '../services/authTokenStore';
+import { getApiBaseUrl } from '../utils/apiUrl';
 
 // ---------------------------------------------------------------------------
 // Types
@@ -33,7 +34,7 @@ const AuthContext = createContext<AuthContextValue | undefined>(undefined);
 
 const TOKEN_KEY = 'vidur_auth_token';
 const USER_KEY = 'vidur_auth_user';
-const API_BASE = (import.meta.env.VITE_API_URL as string) || 'http://localhost:8000';
+const API_BASE = getApiBaseUrl();
 
 // ---------------------------------------------------------------------------
 // Provider

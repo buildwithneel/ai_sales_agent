@@ -17,6 +17,7 @@ import {
   Search,
 } from 'lucide-react';
 import { Button } from '../../components/ui/Button';
+import { getApiBaseUrl } from '../../utils/apiUrl';
 
 interface ComplianceItem {
   id: string;
@@ -70,7 +71,7 @@ export const AdminDashboard: React.FC = () => {
 
   const [isLoading, setIsLoading] = useState(false);
   const [notification, setNotification] = useState<string | null>(null);
-  const API_BASE = import.meta.env.VITE_API_URL || 'http://localhost:8000';
+  const API_BASE = getApiBaseUrl();
 
   const fetchQueue = async (signal?: AbortSignal) => {
     const validSignal = signal instanceof AbortSignal ? signal : undefined;

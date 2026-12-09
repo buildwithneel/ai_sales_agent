@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { useAuth } from '../../context/AuthContext';
 import { ShieldAlert, AlertTriangle, CheckCircle2, Zap, ShieldCheck, RefreshCw, Eye } from 'lucide-react';
 import { Button } from '../../components/ui/Button';
+import { getApiBaseUrl } from '../../utils/apiUrl';
 
 interface FraudAnomaly {
   id: string;
@@ -53,7 +54,7 @@ export const AdminFraud: React.FC = () => {
 
   const [isSimulating, setIsSimulating] = useState(false);
   const [simulationNotice, setSimulationNotice] = useState<string | null>(null);
-  const API_BASE = import.meta.env.VITE_API_URL || 'http://localhost:8000';
+  const API_BASE = getApiBaseUrl();
 
   const handleSimulateSpike = async () => {
     setIsSimulating(true);

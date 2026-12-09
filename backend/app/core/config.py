@@ -1,7 +1,9 @@
 import json
+import re
 from functools import lru_cache
 from pathlib import Path
-from typing import List, Optional, Union
+from typing import Any, Dict, List, Optional, Union
+from urllib.parse import urlparse
 from pydantic import field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
@@ -71,16 +73,30 @@ class Settings(BaseSettings):
     def validate_database_url(cls, v: str) -> str:
         if not v or not isinstance(v, str):
             return DEFAULT_DATABASE_URL
-        
+
+        v = v.strip().strip('"').strip("'")
+        if not v:
+            return DEFAULT_DATABASE_URL
+
         v_lower = v.lower()
         if v_lower.startswith("sqlite"):
             if "sales_platform.db" in v:
                 return DEFAULT_DATABASE_URL
             return v
-        
+
         # Normalize legacy postgres:// prefix
         if v.startswith("postgres://"):
             v = "postgresql://" + v[len("postgres://"):]
+
+        # Enforce TLS for hosted Neon / Supabase / Render PostgreSQL when sslmode is omitted
+        parsed = urlparse(v)
+        host = (parsed.hostname or "").lower()
+        if (
+            any(dom in host for dom in ("neon.tech", "supabase.co", "supabase.com", "render.com"))
+            and "sslmode=" not in parsed.query.lower()
+        ):
+            sep = "&" if parsed.query else "?"
+            v = f"{v}{sep}sslmode=require"
         return v
 
     @field_validator("TEST_DATABASE_URL")
@@ -151,6 +167,48 @@ def validate_production_config(cfg: Optional[Settings] = None) -> None:
     cors = active.CORS_ORIGINS if isinstance(active.CORS_ORIGINS, list) else []
     if "*" in cors:
         raise RuntimeError("Wildcard '*' in CORS_ORIGINS is prohibited with allow_credentials=True in production.")
+
+
+def build_cors_params(origins: Union[List[str], str, None], is_strict: bool) -> Dict[str, Any]:
+    """Build Starlette CORSMiddleware kwargs with safe wildcard-subdomain support (e.g., https://*.vercel.app)."""
+    raw_list = [origins] if isinstance(origins, str) else list(origins or [])
+    exact_origins: List[str] = []
+    regex_parts: List[str] = []
+
+    for item in raw_list:
+        if not isinstance(item, str):
+            continue
+        cleaned = item.strip().rstrip("/")
+        if not cleaned or cleaned == "*":
+            continue
+        if cleaned.startswith("https://*."):
+            domain = cleaned[len("https://*."):]
+            if "." in domain and "*" not in domain:
+                escaped = re.escape(domain)
+                regex_parts.append(rf"^https:\/\/(?:[a-zA-Z0-9-]+\.)+{escaped}$")
+        elif "*" not in cleaned:
+            if cleaned not in exact_origins:
+                exact_origins.append(cleaned)
+
+    if not is_strict:
+        regex_parts.append(r"^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$")
+
+    cors_kwargs: Dict[str, Any] = {
+        "allow_origins": exact_origins,
+        "allow_credentials": True,
+        "allow_methods": ["GET", "POST", "PUT", "DELETE", "OPTIONS", "PATCH"],
+        "allow_headers": [
+            "Authorization",
+            "Content-Type",
+            "X-Request-ID",
+            "X-Twilio-Signature",
+            "X-Call-Webhook-Signature",
+            "Calendly-Webhook-Signature",
+        ],
+    }
+    if regex_parts:
+        cors_kwargs["allow_origin_regex"] = "|".join(regex_parts)
+    return cors_kwargs
 
 
 @lru_cache()

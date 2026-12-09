@@ -3,8 +3,9 @@ import {
   BusinessAnalysisStatusResponse,
   BusinessCreatePayload,
 } from '../types/business';
+import { getApiBaseUrl } from '../utils/apiUrl';
 
-const API_BASE = (import.meta.env.VITE_API_URL as string) || 'http://localhost:8000';
+const API_BASE = getApiBaseUrl();
 
 export class ApiRequestError extends Error {
   status: number;

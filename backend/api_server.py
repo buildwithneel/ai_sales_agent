@@ -25,7 +25,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import config
 from pipeline.orchestrator import PipelineOrchestrator
 from app.core.authorization import get_owned_call, get_owned_lead, is_admin, validate_safe_adapter_path
-from app.core.config import STRICT_ENVIRONMENTS, get_settings, validate_production_config
+from app.core.config import STRICT_ENVIRONMENTS, build_cors_params, get_settings, validate_production_config
 from app.core.middleware import BodySizeLimitMiddleware, SecurityHeadersMiddleware
 from app.core.security import AuthenticatedUser, authenticate_bearer_token, get_current_user, require_role
 from app.core.session_store import RedisSessionCoordinator, TTLScaledStore
@@ -169,14 +169,7 @@ if env_cors:
             if cleaned and cleaned != "*" and cleaned not in default_origins:
                 default_origins.append(cleaned)
 
-_cors_kwargs = dict(
-    allow_origins=default_origins,
-    allow_credentials=True,
-    allow_methods=["GET", "POST", "PUT", "DELETE", "OPTIONS", "PATCH"],
-    allow_headers=["Authorization", "Content-Type", "X-Request-ID", "X-Twilio-Signature", "X-Call-Webhook-Signature", "Calendly-Webhook-Signature"],
-)
-if not _is_strict_env:
-    _cors_kwargs["allow_origin_regex"] = r"^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$"
+_cors_kwargs = build_cors_params(default_origins, is_strict=_is_strict_env)
 
 app.add_middleware(CORSMiddleware, **_cors_kwargs)
 app.add_middleware(SecurityHeadersMiddleware)

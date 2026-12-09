@@ -1,12 +1,13 @@
 services:
-  # Render Web Service for Vidur AI Sales Backend
+  # Render Free Web Service for Vidur AI Sales Backend
+  # Paired with external Free PostgreSQL (Neon or Supabase) and Vercel Free Frontend
   - type: web
     name: vidur-api
     runtime: python
     rootDir: backend
-    plan: starter
-    buildCommand: pip install --upgrade pip && pip install -r requirements-api.txt
-    startCommand: python -m alembic upgrade head && python api_server.py
+    plan: free
+    buildCommand: pip install --upgrade pip && pip install -r requirements-render.txt
+    startCommand: python -c "from app.db.database import init_db; init_db()" && python -m alembic upgrade head && python api_server.py
     healthCheckPath: /health
     envVars:
       - key: ENVIRONMENT
@@ -16,13 +17,13 @@ services:
       - key: PYTHON_VERSION
         value: 3.10.12
       - key: DATABASE_URL
-        fromDatabase:
-          name: vidur-postgres
-          property: connectionString
+        sync: false
       - key: SECRET_KEY
         generateValue: true
       - key: CORS_ORIGINS
         value: https://*.vercel.app
+      - key: TRUSTED_PROXY_HOSTS
+        value: "*"
       - key: LOG_LEVEL
         value: INFO
       - key: AI_PROVIDER
@@ -53,10 +54,3 @@ services:
         sync: false
       - key: HUBSPOT_REDIRECT_URI
         sync: false
-
-databases:
-  # Managed PostgreSQL Database on Render
-  - name: vidur-postgres
-    plan: starter
-    databaseName: vidur_sales
-    user: vidur_user

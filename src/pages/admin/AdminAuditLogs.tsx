@@ -2,6 +2,7 @@ import React, { useState, useEffect, useMemo } from 'react';
 import { useAuth } from '../../context/AuthContext';
 import { FileText, Shield, Search, Lock, RefreshCw, Clock } from 'lucide-react';
 import { Button } from '../../components/ui/Button';
+import { getApiBaseUrl } from '../../utils/apiUrl';
 
 interface AuditLogEntry {
   id: string;
@@ -56,7 +57,7 @@ export const AdminAuditLogs: React.FC = () => {
 
   const [query, setQuery] = useState('');
   const [isLoading, setIsLoading] = useState(false);
-  const API_BASE = import.meta.env.VITE_API_URL || 'http://localhost:8000';
+  const API_BASE = getApiBaseUrl();
 
   useEffect(() => {
     const controller = new AbortController();

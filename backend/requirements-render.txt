@@ -1,0 +1,32 @@
+# Lightweight production API dependencies for Render Free Tier (512 MB RAM)
+# Uses cloud Groq / Sarvam / Twilio APIs instead of multi-GB local PyTorch/CUDA/PortAudio packages.
+fastapi>=0.104.0
+uvicorn[standard]>=0.24.0
+websockets>=12.0
+python-multipart>=0.0.6
+pydantic>=2.4.0
+pydantic-settings>=2.0.0
+email-validator>=2.0.0
+
+# Database & Migrations
+sqlalchemy>=2.0.0
+alembic>=1.13.0
+psycopg2-binary>=2.9.9
+
+# Security & Authentication
+bcrypt>=4.0.0
+pyjwt>=2.8.0
+
+# HTTP & Async I/O
+requests>=2.31.0
+beautifulsoup4>=4.12.0
+aiofiles>=23.2.1
+httpx>=0.25.0
+python-dotenv>=1.0.0
+numpy>=1.24.0
+
+# Telephony & Cloud AI SDKs
+twilio>=9.0.0
+openai>=1.30.0
+groq>=0.11.0
+soundfile>=0.12.0

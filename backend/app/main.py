@@ -4,7 +4,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from app.api.api import api_router
-from app.core.config import STRICT_ENVIRONMENTS, get_settings, validate_production_config
+from app.core.config import STRICT_ENVIRONMENTS, build_cors_params, get_settings, validate_production_config
 from app.core.logging import logger
 from app.core.middleware import BodySizeLimitMiddleware, CorrelationIdMiddleware, SecurityHeadersMiddleware
 from app.db.database import check_db_connection
@@ -42,20 +42,8 @@ def create_app() -> FastAPI:
         lifespan=lifespan,
     )
 
-    # Safe CORS Configuration
-    origins = settings.CORS_ORIGINS
-    if isinstance(origins, str):
-        origins = [origins]
-    origins = [o for o in origins if o and o.strip() != "*"]
-
-    cors_kwargs = dict(
-        allow_origins=origins,
-        allow_credentials=True,
-        allow_methods=["GET", "POST", "PUT", "DELETE", "OPTIONS", "PATCH"],
-        allow_headers=["Authorization", "Content-Type", "X-Request-ID", "X-Twilio-Signature", "X-Call-Webhook-Signature", "Calendly-Webhook-Signature"],
-    )
-    if not is_strict:
-        cors_kwargs["allow_origin_regex"] = r"^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$"
+    # Safe CORS Configuration (supports exact origins + scoped subdomain patterns like https://*.vercel.app)
+    cors_kwargs = build_cors_params(settings.CORS_ORIGINS, is_strict=is_strict)
 
     app.add_middleware(CORSMiddleware, **cors_kwargs)
     app.add_middleware(SecurityHeadersMiddleware)

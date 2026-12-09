@@ -23,6 +23,7 @@ def _build_engine(url: str, sqlite: bool):
     else:
         return create_engine(
             url,
+            connect_args={"connect_timeout": 15},
             pool_size=5,
             max_overflow=10,
             pool_pre_ping=True,

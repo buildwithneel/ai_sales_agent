@@ -6,10 +6,11 @@ import { mockCampaignsData } from '../data/mockCampaigns';
 import { mockAnalyticsDataByRange } from '../data/mockAnalytics';
 import { getResolvableSourceUrl } from '../utils/sourceUrl';
 import { getServiceToken, setServiceToken } from './authTokenStore';
+import { getApiBaseUrl } from '../utils/apiUrl';
 
 export { setServiceToken };
 
-const API_BASE = import.meta.env.VITE_API_URL || 'http://localhost:8000';
+const API_BASE = getApiBaseUrl();
 
 function getAuthHeader(): HeadersInit {
   const headers: Record<string, string> = {

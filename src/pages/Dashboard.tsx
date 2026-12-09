@@ -27,8 +27,9 @@ import { useBusiness } from '../context/BusinessContext';
 import { Button } from '../components/ui/Button';
 import { Opportunity } from '../types/sales';
 import { BackendLead } from '../services/dataBackboneService';
+import { getApiBaseUrl } from '../utils/apiUrl';
 
-const API_BASE = (import.meta.env.VITE_API_URL as string) || 'http://localhost:8000';
+const API_BASE = getApiBaseUrl();
 
 function buildEmptyDashboard(businessName: string, industry: string, description: string): DashboardData {
   const emptyMetrics: PipelineSnapshotMetric[] = [

@@ -19,6 +19,7 @@ import { Button } from '../../components/ui/Button';
 import { Input } from '../../components/ui/Input';
 import { toast } from 'sonner';
 import { useAuth } from '../../context/AuthContext';
+import { getApiBaseUrl } from '../../utils/apiUrl';
 
 interface PlatformUser {
   user_id: string;
@@ -73,7 +74,7 @@ export const AdminUsers: React.FC = () => {
   // API error state
   const [apiError, setApiError] = useState<string | null>(null);
 
-  const API_BASE = import.meta.env.VITE_API_URL || 'http://localhost:8000';
+  const API_BASE = getApiBaseUrl();
 
   const usersAbortRef = useRef<AbortController | null>(null);
   const usageAbortRef = useRef<AbortController | null>(null);

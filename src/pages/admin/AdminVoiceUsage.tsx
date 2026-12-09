@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { useAuth } from '../../context/AuthContext';
 import { PhoneCall, ShieldCheck, Activity, BarChart2, Globe, Clock, CheckCircle2 } from 'lucide-react';
 import { Button } from '../../components/ui/Button';
+import { getApiBaseUrl } from '../../utils/apiUrl';
 
 interface VoiceUsageData {
   total_calls: number;
@@ -36,7 +37,7 @@ export const AdminVoiceUsage: React.FC = () => {
   });
 
   const [isLoading, setIsLoading] = useState(false);
-  const API_BASE = import.meta.env.VITE_API_URL || 'http://localhost:8000';
+  const API_BASE = getApiBaseUrl();
 
   useEffect(() => {
     const controller = new AbortController();
